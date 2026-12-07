@@ -1,10 +1,12 @@
 # Render Blueprint — https://render.com/docs/blueprint-spec
 #
-# Optional: this file lets Render create the whole stack from scratch
+# Optional: this file lets Render create the stack from scratch
 # (Dashboard -> New -> Blueprint). If you already created the service by hand,
 # Render ignores this file and you configure the same values in the Dashboard.
 #
-# Region, plan and instance names below are examples — adjust to taste.
+# Actual deployment: a single web service + Neon Postgres (DATABASE_URL points
+# at Neon, not a Render database). Email runs eagerly in-process — no Redis
+# or Celery worker is required (see CELERY_TASK_ALWAYS_EAGER in prod.py).
 
 services:
   - type: web
@@ -26,6 +28,9 @@ services:
       # Generated once by Render and never committed to the repo.
       - key: SECRET_KEY
         generateValue: true
+      # Neon Postgres connection string — set in the dashboard.
+      - key: DATABASE_URL
+        sync: false
       # ALLOWED_HOSTS and CSRF_TRUSTED_ORIGINS are derived from
       # RENDER_EXTERNAL_HOSTNAME by config/settings/prod.py. Only set them for
       # custom domains:
@@ -35,61 +40,11 @@ services:
       # Comma-separate if you serve the app from more than one domain.
       - key: CORS_ALLOWED_ORIGINS
         sync: false
-      - key: DATABASE_URL
-        fromDatabase:
-          name: acada-cooperative-db
-          property: connectionString
-      - key: REDIS_URL
-        fromDatabase:
-          name: acada-cooperative-redis
-          property: connectionString
-      - key: CELERY_BROKER_URL
-        fromDatabase:
-          name: acada-cooperative-redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromDatabase:
-          name: acada-cooperative-redis
-          property: connectionString
       - key: JWT_ACCESS_TOKEN_LIFETIME_MINUTES
         value: "30"
       - key: JWT_REFRESH_TOKEN_LIFETIME_DAYS
         value: "7"
-
-  # Celery worker — consumes queued tasks (transactional email via
-  # SendLiberty). Without this service, queue_email() tasks pile up in
-  # Redis and no mail is ever sent.
-  - type: worker
-    name: acada-cooperative-worker
-    runtime: python
-    plan: free
-    region: frankfurt
-    branch: main
-    autoDeploy: true
-    buildCommand: pip install -r requirements.txt
-    startCommand: celery -A config worker -l info
-    envVars:
-      - key: DJANGO_ENV
-        value: prod
-      - key: SECRET_KEY
-        generateValue: true
-      - key: DATABASE_URL
-        fromDatabase:
-          name: acada-cooperative-db
-          property: connectionString
-      - key: REDIS_URL
-        fromDatabase:
-          name: acada-cooperative-redis
-          property: connectionString
-      - key: CELERY_BROKER_URL
-        fromDatabase:
-          name: acada-cooperative-redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromDatabase:
-          name: acada-cooperative-redis
-          property: connectionString
-      # SendLiberty transactional email — set these in the Render dashboard.
+      # SendLiberty transactional email (sent eagerly by this service).
       # SENDLIBERTY_FROM must be the Gmail/Workspace address connected in
       # the SendLiberty dashboard; SENDLIBERTY_ORIGIN must match an origin
       # whitelisted on the API key.
@@ -99,17 +54,3 @@ services:
         sync: false
       - key: SENDLIBERTY_ORIGIN
         sync: false
-      - key: EMAIL_BACKEND
-        value: django.core.mail.backends.console.EmailBackend
-
-databases:
-  - name: acada-cooperative-db
-    databaseName: coop_db
-    user: coop_user
-    plan: free
-    region: frankfurt
-  - name: acada-cooperative-redis
-    type: redis
-    plan: free
-    region: frankfurt
-    maxmemoryPolicy: allkeys-lru

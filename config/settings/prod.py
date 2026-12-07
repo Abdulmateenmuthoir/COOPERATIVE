@@ -110,6 +110,14 @@ STORAGES = {
 # Never 500 a page because a template referenced an asset missing from the manifest.
 WHITENOISE_MANIFEST_STRICT = False
 
+# ─── Celery ────────────────────────────────────────────────────────────
+# No Redis/broker on this deployment — run tasks inline instead. Email is
+# transactional and low-volume (invites, notifications), so the ~1–3s
+# SendLiberty call inside the request is acceptable, and queue_email()
+# already isolates broker/task failures from the request.
+CELERY_TASK_ALWAYS_EAGER = True
+CELERY_TASK_EAGER_PROPAGATES = False
+
 # ─── Email ─────────────────────────────────────────────────────────────
 # Console backend by default: nothing in the product sends mail yet, and a
 # misconfigured SMTP host must never make an API request hang.
