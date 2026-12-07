@@ -420,7 +420,7 @@ class MemberCreateSerializer(serializers.Serializer):
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
             path = reverse(
-                "auth-accept-invitation",
+                "api-v1:auth-accept-invitation",
                 kwargs={"uidb64": uid, "token": token},
             )
             continuation_url = self.context["request"].build_absolute_uri(path)

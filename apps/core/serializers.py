@@ -1,6 +1,7 @@
 """
 Core app serializers for tenant management.
 """
+from django.db import transaction
 from rest_framework import serializers
 
 from .models import Tenant, TenantBranding, TenantMemberImport, TenantRuleSet, TenantSettings
@@ -95,7 +96,18 @@ class TenantDetailSerializer(serializers.ModelSerializer):
 
 
 class TenantCreateSerializer(serializers.ModelSerializer):
-    """Serializer for creating a new tenant (onboarding)."""
+    """
+    Serializer for creating a new tenant (onboarding).
+
+    Beyond the tenant row itself, creation provisions the society end-to-end:
+    tenant-scoped roles, a default rule set, and — when `admin_email` is
+    given — the first SOCIETY_ADMIN account with an invitation email.
+    """
+
+    admin_email = serializers.EmailField(required=False, allow_blank=True)
+    admin_first_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    admin_last_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    seed_default_rules = serializers.BooleanField(default=True)
 
     class Meta:
         model = Tenant
@@ -108,14 +120,49 @@ class TenantCreateSerializer(serializers.ModelSerializer):
             "primary_contact_phone",
             "institution_name",
             "address",
+            "admin_email",
+            "admin_first_name",
+            "admin_last_name",
+            "seed_default_rules",
         ]
         read_only_fields = ["id"]
 
+    def to_representation(self, instance):
+        data = TenantDetailSerializer(instance, context=self.context).data
+        provisioning = getattr(self, "_provisioning", None)
+        if provisioning:
+            data["provisioning"] = provisioning
+        return data
+
+    @transaction.atomic
     def create(self, validated_data):
+        from .services import provision_tenant
+
+        admin_email = validated_data.pop("admin_email", "")
+        admin_first_name = validated_data.pop("admin_first_name", "")
+        admin_last_name = validated_data.pop("admin_last_name", "")
+        seed_rules = validated_data.pop("seed_default_rules", True)
+
         tenant = super().create(validated_data)
         # Auto-create branding and settings with defaults
         TenantBranding.objects.create(tenant=tenant)
         TenantSettings.objects.create(tenant=tenant)
+
+        admin = None
+        if admin_email:
+            admin = {
+                "email": admin_email,
+                "first_name": admin_first_name,
+                "last_name": admin_last_name,
+            }
+
+        self._provisioning = provision_tenant(
+            tenant,
+            created_by=self.context["request"].user,
+            request=self.context["request"],
+            admin=admin,
+            seed_rules=seed_rules,
+        )
         return tenant
 
 

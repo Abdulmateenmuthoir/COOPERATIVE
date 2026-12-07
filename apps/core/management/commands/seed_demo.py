@@ -20,35 +20,9 @@ from django.utils import timezone
 
 DEFAULT_PASSWORD = "Passw0rd!23"
 
-# The canonical permission catalog from the PRD (section 7.4). The officer-read
-# endpoints and loan decisions are gated on these codes; the rest of the API
-# still gates on role codes, so the `manage_*` entries are documentation for
-# now. See the "Known gaps" section of the README.
-PERMISSIONS = [
-    ("view_financials", "contributions", "View financial summaries and balances"),
-    ("record_contributions", "contributions", "Record and confirm contributions"),
-    ("manage_contribution_plans", "contributions", "Create and edit contribution plans"),
-    ("apply_penalties", "contributions", "Apply or waive contribution penalties"),
-    ("view_loans", "loans", "View loan applications and contracts"),
-    ("approve_loans", "loans", "Approve or reject loan applications"),
-    ("manage_loan_products", "loans", "Configure loan rule packages"),
-    ("prepare_deductions", "schedules", "Generate and export bursary deduction schedules"),
-    ("view_reports", "reports", "View and export financial reports"),
-    ("manage_members", "users", "Add, approve and suspend members"),
-    ("manage_roles", "users", "Assign roles and permission overrides"),
-    ("manage_tenant_settings", "core", "Edit society branding, settings and rules"),
-]
-
-ROLES = {
-    "SUPER_ADMIN": ("Platform Administrator", "platform", [p[0] for p in PERMISSIONS]),
-    "SOCIETY_ADMIN": ("President", "tenant", [p[0] for p in PERMISSIONS]),
-    "EXECUTIVE": ("Treasurer / Executive", "tenant", [
-        "view_financials", "record_contributions", "apply_penalties",
-        "view_loans", "approve_loans", "prepare_deductions", "view_reports",
-    ]),
-    "COMMITTEE_MEMBER": ("Committee Member", "tenant", ["view_financials", "view_loans", "view_reports"]),
-    "MEMBER": ("Member", "tenant", []),
-}
+# The permission/role catalog lives in apps.users.rbac so the tenant
+# provisioning service and this seed command stay in sync.
+from apps.users.rbac import PERMISSIONS, ROLES  # noqa: E402
 
 # (tag, first, last, department, designation)
 DEMO_MEMBERS = [
