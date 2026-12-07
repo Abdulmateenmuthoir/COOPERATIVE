@@ -10,7 +10,6 @@ import logging
 
 from django.contrib.auth.tokens import default_token_generator
 from django.db import transaction
-from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -33,21 +32,15 @@ PROFILE_FIELDS = ["employee_no", "payroll_no", "department", "faculty", "designa
 def _send_invite_email(user, tenant, temp_password, request):
     from apps.notifications.services import notify_member_invitation
 
-    path = reverse(
-        "api-v1:auth-accept-invitation",
-        kwargs={
-            "uidb64": urlsafe_base64_encode(force_bytes(user.pk)),
-            "token": default_token_generator.make_token(user),
-        },
-    )
-    if request is not None and hasattr(request, "build_absolute_uri"):
-        continuation_url = request.build_absolute_uri(path)
-    else:
-        from django.conf import settings
+    # The link lands on the frontend's /accept-invitation page, which calls
+    # the JSON endpoint at /api/v1/auth/accept-invitation/.
+    from django.conf import settings
 
-        host = settings.ALLOWED_HOSTS[0] if settings.ALLOWED_HOSTS else "localhost"
-        scheme = "https" if not settings.DEBUG else "http"
-        continuation_url = f"{scheme}://{host}{path}"
+    continuation_url = (
+        f"{settings.FRONTEND_URL}/accept-invitation"
+        f"?uid={urlsafe_base64_encode(force_bytes(user.pk)).decode()}"
+        f"&token={default_token_generator.make_token(user)}"
+    )
 
     notify_member_invitation(user, tenant, temp_password, continuation_url)
 

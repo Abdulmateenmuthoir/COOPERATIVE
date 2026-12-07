@@ -40,6 +40,9 @@ services:
       # Comma-separate if you serve the app from more than one domain.
       - key: CORS_ALLOWED_ORIGINS
         sync: false
+      # Public frontend URL — invite emails link here for password setup.
+      - key: FRONTEND_URL
+        value: "https://acada-gamma.vercel.app"
       - key: JWT_ACCESS_TOKEN_LIFETIME_MINUTES
         value: "30"
       - key: JWT_REFRESH_TOKEN_LIFETIME_DAYS

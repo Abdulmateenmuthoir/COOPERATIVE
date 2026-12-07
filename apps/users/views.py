@@ -5,10 +5,13 @@ from django import forms
 from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.tokens import default_token_generator
+from django.http import JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.utils.http import urlsafe_base64_decode
 from django.views import View
+from django.views.decorators.csrf import csrf_exempt
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status, viewsets
 from rest_framework.decorators import action
@@ -148,6 +151,87 @@ class InvitationAcceptView(View):
             self.template_name,
             {"valid_link": True, "uidb64": uidb64, "token": token, "form": form},
             status=400,
+        )
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AcceptInvitationApiView(View):
+    """
+    JSON API for the invite-acceptance page on the frontend.
+
+    GET  /api/v1/auth/accept-invitation/?uid=<uidb64>&token=<token>
+        → {"valid": bool, "email": <masked or null>}
+
+    POST /api/v1/auth/accept-invitation/
+        {"uid": ..., "token": ..., "temporary_password": ...,
+         "new_password": ..., "confirm_password": ...}
+        → 200 {"detail": "..."} or 400 {"errors": {...}}
+    """
+
+    def _lookup(self, uidb64, token):
+        try:
+            user_id = urlsafe_base64_decode(uidb64).decode()
+            user = get_user_model().objects.get(pk=user_id)
+        except (
+            ValueError, TypeError, OverflowError, UnicodeDecodeError,
+            DjangoValidationError, get_user_model().DoesNotExist,
+        ):
+            return None
+        if not user.must_change_password or not default_token_generator.check_token(user, token):
+            return None
+        return user
+
+    @staticmethod
+    def _mask_email(email):
+        local, _, domain = email.partition("@")
+        if not domain:
+            return email
+        shown = local[:2] if len(local) > 2 else local[:1]
+        return f"{shown}{'*' * max(len(local) - len(shown), 1)}@{domain}"
+
+    def get(self, request, *args, **kwargs):
+        user = self._lookup(
+            request.GET.get("uid", ""), request.GET.get("token", "")
+        )
+        if user is None:
+            return JsonResponse({"valid": False, "email": None}, status=200)
+        return JsonResponse(
+            {"valid": True, "email": self._mask_email(user.email)}, status=200
+        )
+
+    def post(self, request, *args, **kwargs):
+        import json as _json
+
+        try:
+            data = _json.loads(request.body or b"{}")
+        except ValueError:
+            return JsonResponse(
+                {"errors": {"detail": ["Invalid request body."]}}, status=400
+            )
+
+        user = self._lookup(data.get("uid", ""), data.get("token", ""))
+        if user is None:
+            return JsonResponse(
+                {"errors": {"detail": ["This invitation link is invalid or has expired."]}},
+                status=400,
+            )
+
+        form = InvitationAcceptForm(
+            user,
+            data={
+                "temporary_password": data.get("temporary_password", ""),
+                "new_password": data.get("new_password", ""),
+                "confirm_password": data.get("confirm_password", ""),
+            },
+        )
+        if not form.is_valid():
+            return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+
+        user.set_password(form.cleaned_data["new_password"])
+        user.must_change_password = False
+        user.save(update_fields=["password", "must_change_password"])
+        return JsonResponse(
+            {"detail": "Password set. You can now sign in."}, status=200
         )
 
 

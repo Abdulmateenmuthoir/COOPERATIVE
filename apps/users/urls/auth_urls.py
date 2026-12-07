@@ -2,6 +2,7 @@
 from django.urls import path
 
 from apps.users.views import (
+    AcceptInvitationApiView,
     CurrentUserView,
     InvitationAcceptView,
     LoginView,
@@ -11,6 +12,8 @@ from apps.users.views import (
 )
 
 urlpatterns = [
+    # JSON endpoint consumed by the frontend /accept-invitation page.
+    path("accept-invitation/", AcceptInvitationApiView.as_view(), name="auth-accept-invitation-api"),
     path(
         "accept-invitation/<str:uidb64>/<str:token>/",
         InvitationAcceptView.as_view(),
