@@ -365,71 +365,22 @@ class MemberCreateSerializer(serializers.Serializer):
         return MemberDetailSerializer(instance, context=self.context).data
 
     def create(self, validated_data):
-        tenant = self.context["request"].tenant
-        email = validated_data["email"]
-        role_code = validated_data.pop("role_code")
-        profile_fields = {
-            k: validated_data.pop(k) for k in ["employee_no", "payroll_no", "department", "faculty", "designation"]
-        }
+        from .services import invite_member
 
-        # Create or get user
-        user, created = UserAccount.objects.get_or_create(
-            email=email,
-            defaults={
-                "first_name": validated_data["first_name"],
-                "last_name": validated_data["last_name"],
-                "phone": validated_data.get("phone", ""),
-            },
-        )
-
-        if created:
-            # Set a temporary password for new users
-            import secrets
-            temp_password = secrets.token_urlsafe(12)
-            user.set_password(temp_password)
-            user.must_change_password = True
-            user.save()
-
-        # Create membership
-        role = Role.objects.filter(code=role_code).first()
-        membership = Membership.objects.create(
-            tenant=tenant,
-            user=user,
-            role=role,
-            status=Membership.Status.ACTIVE,
+        membership = invite_member(
+            tenant=self.context["request"].tenant,
+            data=validated_data,
+            request=self.context["request"],
             approved_by=self.context["request"].user,
-            approved_at=timezone.now(),
         )
 
-        # Create member profile
-        MemberProfile.objects.create(
-            tenant=tenant,
-            user=user,
-            joined_at=timezone.now().date(),
-            **profile_fields,
+        # First member invite moves the society into the importing stage.
+        from apps.core.onboarding import advance_onboarding
+
+        advance_onboarding(
+            self.context["request"].tenant,
+            self.context["request"].tenant.OnboardingState.IMPORTING,
         )
-
-        if created:
-            from django.contrib.auth.tokens import default_token_generator
-            from django.urls import reverse
-            from django.utils.encoding import force_bytes
-            from django.utils.http import urlsafe_base64_encode
-
-            from apps.notifications.services import notify_member_invitation
-
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            token = default_token_generator.make_token(user)
-            path = reverse(
-                "api-v1:auth-accept-invitation",
-                kwargs={"uidb64": uid, "token": token},
-            )
-            continuation_url = self.context["request"].build_absolute_uri(path)
-            notify_member_invitation(user, tenant, temp_password, continuation_url)
-        else:
-            from apps.notifications.services import notify_membership_approved
-
-            notify_membership_approved(membership)
-
         return membership
 
 

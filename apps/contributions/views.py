@@ -129,6 +129,11 @@ class ContributionCycleViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
             entity_id=str(cycle.id),
         )
 
+        # Opening the first cycle means the society is operational.
+        from apps.core.onboarding import advance_onboarding
+
+        advance_onboarding(self.request.tenant, self.request.tenant.OnboardingState.ACTIVE)
+
     @action(detail=True, methods=["get"])
     def entries(self, request, pk=None):
         """

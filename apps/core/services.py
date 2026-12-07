@@ -142,11 +142,10 @@ def provision_tenant(tenant, *, created_by=None, request=None, admin=None, seed_
             result["admin_invited"] = True
 
     # ── Onboarding state ─────────────────────────────────────────────
-    if tenant.onboarding_state == tenant.OnboardingState.PENDING:
-        tenant.onboarding_state = (
-            tenant.OnboardingState.CONFIGURING if seed_rules else tenant.OnboardingState.PENDING
-        )
-        tenant.save(update_fields=["onboarding_state", "updated_at"])
+    from apps.core.onboarding import advance_onboarding
+
+    if seed_rules:
+        advance_onboarding(tenant, tenant.OnboardingState.CONFIGURING)
 
     logger.info("Provisioned tenant %s: %s", tenant.code, result)
     return result

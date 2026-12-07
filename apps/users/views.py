@@ -292,6 +292,8 @@ class MemberViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
             return [IsTenantMember()]
         if self.action == "pending_members":
             return [HasTenantPermission(permission_code="manage_members")]
+        if self.action == "import_members":
+            return [HasTenantPermission(permission_code="manage_members")]
         return [IsSocietyAdmin()]
 
     def get_serializer_class(self):
@@ -461,6 +463,48 @@ class MemberViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
         pending = self.get_queryset().filter(status=Membership.Status.PENDING)
         serializer = MemberDetailSerializer(pending, many=True)
         return Response(serializer.data)
+
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_members(self, request):
+        """
+        POST /api/v1/members/import/  (multipart, field: `file`)
+
+        Bulk-invite members from a CSV. Columns: email, first_name,
+        last_name (required); phone, role_code, employee_no, payroll_no,
+        department, faculty, designation (optional). Each row gets the same
+        invite flow as POST /members/ — temp password + setup email.
+        """
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            return Response(
+                {"detail": "Attach a CSV file in the 'file' field."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not uploaded.name.lower().endswith(".csv"):
+            return Response(
+                {"detail": "Only .csv files are supported."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from .services import import_members_csv
+
+        record = import_members_csv(
+            tenant=request.tenant,
+            uploaded_file=uploaded,
+            request=request,
+            imported_by=request.user,
+        )
+        return Response(
+            {
+                "id": str(record.id),
+                "status": record.status,
+                "total_rows": record.total_rows,
+                "successful_rows": record.successful_rows,
+                "failed_rows": record.failed_rows,
+                "errors": record.error_log,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 # ─── RBAC Views ────────────────────────────────────────────────────────

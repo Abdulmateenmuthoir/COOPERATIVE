@@ -42,7 +42,7 @@ class TenantViewSet(viewsets.ModelViewSet):
 
     # Actions a SOCIETY_ADMIN may perform on their own tenant.
     # These are *action names* (the method names), not URL paths.
-    SOCIETY_ADMIN_ACTIONS = ["retrieve", "branding", "tenant_settings", "rules"]
+    SOCIETY_ADMIN_ACTIONS = ["retrieve", "branding", "tenant_settings", "rules", "onboarding"]
 
     def get_permissions(self):
         if self.action in self.SOCIETY_ADMIN_ACTIONS:
@@ -121,18 +121,44 @@ class TenantViewSet(viewsets.ModelViewSet):
         self._audit(request, tenant, "tenant_settings_updated", "Tenant settings updated")
         return Response(serializer.data)
 
-    @action(detail=True, methods=["get", "post"])
+    @action(detail=True, methods=["get", "post", "patch"])
     def rules(self, request, pk=None):
         """
         Manage tenant rule sets.
-        GET /api/v1/platform/tenants/{id}/rules/ — List all rule sets
-        POST /api/v1/platform/tenants/{id}/rules/ — Create new rule version
+        GET   /api/v1/platform/tenants/{id}/rules/ — List all rule sets
+        POST  /api/v1/platform/tenants/{id}/rules/ — Create new rule version
+        PATCH /api/v1/platform/tenants/{id}/rules/ — Edit the active rule set in place
         """
         tenant = self.get_object()
 
         if request.method == "GET":
             rule_sets = TenantRuleSet.objects.filter(tenant=tenant)
             serializer = TenantRuleSetSerializer(rule_sets, many=True)
+            return Response(serializer.data)
+
+        if request.method == "PATCH":
+            # In-place edit of the currently active rule set — for small
+            # corrections. POST remains the path for publishing a new
+            # versioned snapshot.
+            active = (
+                TenantRuleSet.objects.filter(tenant=tenant, active_to__isnull=True)
+                .order_by("-version")
+                .first()
+            )
+            if active is None:
+                return Response(
+                    {"detail": "No active rule set to edit. POST to create version 1."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            serializer = TenantRuleSetSerializer(active, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            self._audit(
+                request,
+                tenant,
+                "tenant_rules_updated",
+                f"Rule version {active.version} edited in place",
+            )
             return Response(serializer.data)
 
         # Create new version — auto-increment version number
@@ -155,6 +181,66 @@ class TenantViewSet(viewsets.ModelViewSet):
             f"Rule version {new_version} published",
         )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"])
+    def onboarding(self, request, pk=None):
+        """
+        GET /api/v1/platform/tenants/{id}/onboarding/
+
+        Setup checklist for a society — which onboarding steps are done.
+        Society admins may call this for their own tenant.
+        """
+        tenant = self.get_object()
+
+        from apps.contributions.models import ContributionCycle, ContributionPlan
+        from apps.users.models import Membership, Role
+
+        active_memberships = Membership.objects.filter(
+            tenant=tenant, status=Membership.Status.ACTIVE
+        )
+        admin_role_ids = Role.objects.filter(
+            tenant=tenant, code="SOCIETY_ADMIN"
+        ).values_list("id", flat=True)
+
+        steps = [
+            {
+                "key": "rules_configured",
+                "label": "Business rules configured",
+                "done": TenantRuleSet.objects.filter(tenant=tenant).exists(),
+            },
+            {
+                "key": "admin_active",
+                "label": "Society admin activated",
+                "done": active_memberships.filter(role_id__in=admin_role_ids).exists(),
+            },
+            {
+                "key": "members_imported",
+                "label": "Members invited",
+                "done": active_memberships.exclude(role_id__in=admin_role_ids).exists(),
+            },
+            {
+                "key": "contribution_plan",
+                "label": "Contribution plan created",
+                "done": ContributionPlan.objects.filter(tenant=tenant).exists(),
+            },
+            {
+                "key": "first_cycle",
+                "label": "First contribution cycle opened",
+                "done": ContributionCycle.objects.filter(tenant=tenant).exists(),
+            },
+        ]
+
+        completed = sum(1 for s in steps if s["done"])
+        return Response(
+            {
+                "tenant": str(tenant.id),
+                "onboarding_state": tenant.onboarding_state,
+                "steps": steps,
+                "completed": completed,
+                "total": len(steps),
+                "complete": completed == len(steps),
+            }
+        )
 
     def _audit(self, request, tenant, action_code, description):
         """Record a configuration change. Platform paths have no request.tenant."""
