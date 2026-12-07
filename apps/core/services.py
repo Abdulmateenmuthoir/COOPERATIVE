@@ -7,11 +7,9 @@ per tenant, and somebody has to be able to log in. `provision_tenant` does all
 of it in one call.
 """
 import logging
-import secrets
 from datetime import date
 
 from django.db import transaction
-from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -26,34 +24,6 @@ DEFAULT_RULES = {
         "max_term_months": 36,
     },
 }
-
-
-def _invite_society_admin(tenant, user, temp_password, request):
-    """Send the account-setup email, reusing the member-invitation flow."""
-    from django.contrib.auth.tokens import default_token_generator
-    from django.urls import reverse
-    from django.utils.encoding import force_bytes
-    from django.utils.http import urlsafe_base64_encode
-
-    from apps.notifications.services import notify_member_invitation
-
-    path = reverse(
-        "api-v1:auth-accept-invitation",
-        kwargs={
-            "uidb64": urlsafe_base64_encode(force_bytes(user.pk)),
-            "token": default_token_generator.make_token(user),
-        },
-    )
-    if request is not None:
-        continuation_url = request.build_absolute_uri(path)
-    else:
-        from django.conf import settings
-
-        host = settings.ALLOWED_HOSTS[0] if settings.ALLOWED_HOSTS else "localhost"
-        scheme = "https" if not settings.DEBUG else "http"
-        continuation_url = f"{scheme}://{host}{path}"
-
-    notify_member_invitation(user, tenant, temp_password, continuation_url)
 
 
 @transaction.atomic
@@ -73,7 +43,6 @@ def provision_tenant(tenant, *, created_by=None, request=None, admin=None, seed_
 
     Returns a summary dict describing what was provisioned.
     """
-    from apps.users.models import MemberProfile, Membership, UserAccount
     from apps.users.rbac import ensure_tenant_roles
 
     result = {"roles_created": [], "rule_set_version": None, "admin_email": None, "admin_invited": False}
@@ -98,48 +67,26 @@ def provision_tenant(tenant, *, created_by=None, request=None, admin=None, seed_
 
     # ── First society admin ──────────────────────────────────────────
     if admin and admin.get("email"):
+        from apps.users.services import invite_member
+
         email = admin["email"].strip().lower()
-        first_name = (admin.get("first_name") or "").strip() or "Society"
-        last_name = (admin.get("last_name") or "").strip() or "Admin"
-
-        user, user_created = UserAccount.objects.get_or_create(
-            email=email,
-            defaults={"first_name": first_name, "last_name": last_name},
-        )
-        if user_created:
-            temp_password = secrets.token_urlsafe(12)
-            user.set_password(temp_password)
-            user.must_change_password = True
-            user.save()
-        else:
-            temp_password = None
-
-        membership, membership_created = Membership.objects.get_or_create(
+        membership = invite_member(
             tenant=tenant,
-            user=user,
-            defaults={
-                "role": roles["SOCIETY_ADMIN"],
-                "status": Membership.Status.ACTIVE,
-                "approved_by": created_by,
-                "approved_at": timezone.now(),
+            data={
+                "email": email,
+                "first_name": (admin.get("first_name") or "").strip() or "Society",
+                "last_name": (admin.get("last_name") or "").strip() or "Admin",
+                "role_code": "SOCIETY_ADMIN",
             },
-        )
-        MemberProfile.objects.get_or_create(
-            tenant=tenant,
-            user=user,
-            defaults={"joined_at": timezone.now().date()},
+            request=request,
+            approved_by=created_by,
         )
 
         result["admin_email"] = email
-        if user_created and temp_password:
-            _invite_society_admin(tenant, user, temp_password, request)
-            result["admin_invited"] = True
-        elif membership_created:
-            # Existing account, new membership — welcome them instead.
-            from apps.notifications.services import notify_membership_approved
-
-            notify_membership_approved(membership)
-            result["admin_invited"] = True
+        # invite_member sends the setup email for new accounts and for
+        # existing accounts still holding an unaccepted temporary password.
+        result["admin_invited"] = True
+        result["admin_membership_id"] = str(membership.id)
 
     # ── Onboarding state ─────────────────────────────────────────────
     from apps.core.onboarding import advance_onboarding

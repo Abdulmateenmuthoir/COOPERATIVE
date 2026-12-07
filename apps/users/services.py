@@ -97,6 +97,13 @@ def invite_member(tenant, data, request, approved_by):
         user.set_password(temp_password)
         user.must_change_password = True
         user.save()
+    elif user.must_change_password:
+        # Existing account that never finished setting a password (e.g. an
+        # earlier invite that was never accepted). Re-issue credentials so
+        # this membership isn't a dead end.
+        temp_password = secrets.token_urlsafe(12)
+        user.set_password(temp_password)
+        user.save()
 
     membership = Membership.objects.create(
         tenant=tenant,
@@ -114,7 +121,7 @@ def invite_member(tenant, data, request, approved_by):
         **{f: data.get(f, "") for f in PROFILE_FIELDS},
     )
 
-    if created and temp_password:
+    if temp_password:
         _send_invite_email(user, tenant, temp_password, request)
     else:
         from apps.notifications.services import notify_membership_approved

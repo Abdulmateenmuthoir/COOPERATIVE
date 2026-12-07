@@ -3,7 +3,6 @@ Notification service.
 Used to dispatch in-app, email, and SMS notifications.
 """
 import logging
-from functools import partial
 
 from django.db import transaction
 
@@ -16,10 +15,16 @@ def queue_email(recipient, subject, text_content, html_content=""):
     """Queue email after the surrounding database transaction commits."""
     from .tasks import send_email_task
 
+    def _dispatch():
+        # Runs inside connection.commit() — a broker outage must not turn a
+        # committed request into a 500.
+        try:
+            send_email_task.delay(recipient, subject, text_content, html_content)
+        except Exception:
+            logger.exception("Could not queue email to %s subject=%r", recipient, subject)
+
     try:
-        transaction.on_commit(partial(
-            send_email_task.delay, recipient, subject, text_content, html_content
-        ))
+        transaction.on_commit(_dispatch)
     except Exception:
         logger.exception("Could not queue email to %s subject=%r", recipient, subject)
 
