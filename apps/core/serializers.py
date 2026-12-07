@@ -100,6 +100,7 @@ class TenantCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tenant
         fields = [
+            "id",
             "code",
             "name",
             "description",
@@ -108,6 +109,7 @@ class TenantCreateSerializer(serializers.ModelSerializer):
             "institution_name",
             "address",
         ]
+        read_only_fields = ["id"]
 
     def create(self, validated_data):
         tenant = super().create(validated_data)

@@ -6,9 +6,12 @@ from apps.users.views import MemberViewSet, PermissionViewSet, RoleViewSet
 from apps.contributions.views import MyContributionsViewSet, ShareholdingViewSet, ExitRequestViewSet
 
 router = DefaultRouter()
-router.register(r"", MemberViewSet, basename="member")
+# Register the fixed paths BEFORE the "" member routes: the member detail
+# route (members/{pk}/) would otherwise swallow "roles" and "permissions"
+# as a primary key and 404 them.
 router.register(r"roles", RoleViewSet, basename="role")
 router.register(r"permissions", PermissionViewSet, basename="permission")
+router.register(r"", MemberViewSet, basename="member")
 
 urlpatterns = [
     path("me/contributions/summary/", MyContributionsViewSet.as_view({"get": "summary"}), name="member-contribution-summary"),

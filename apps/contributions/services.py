@@ -148,24 +148,39 @@ def bulk_confirm_contributions(cycle, confirmed_by, entries_data=None):
     )
 
     confirmed_count = 0
-    for entry in entries:
-        if entries_data:
-            # Find matching data
-            data = next(
-                (d for d in entries_data if str(d.get("member_profile_id")) == str(entry.member_profile_id)),
-                None,
-            )
-            amount = Decimal(str(data["amount_received"])) if data else entry.amount_due
-        else:
-            amount = entry.amount_due
+    if entries_data:
+        # Only the entries named in entries_data are confirmed; anything else
+        # stays pending. An entries_data entry may override amount_received,
+        # otherwise the entry is confirmed at its amount_due.
+        wanted = {
+            str(d.get("member_profile_id")): d
+            for d in entries_data
+            if d.get("member_profile_id") is not None
+        }
+        for entry in entries:
+            data = wanted.get(str(entry.member_profile_id))
+            if data is None:
+                continue
+            raw_amount = data.get("amount_received")
+            amount = Decimal(str(raw_amount)) if raw_amount is not None else entry.amount_due
+            confirm_contribution(entry, amount, confirmed_by)
+            confirmed_count += 1
+    else:
+        for entry in entries:
+            confirm_contribution(entry, entry.amount_due, confirmed_by)
+            confirmed_count += 1
 
-        confirm_contribution(entry, amount, confirmed_by)
-        confirmed_count += 1
-
-    # Update cycle status
-    cycle.status = cycle.Status.CLOSED
-    cycle.closed_at = timezone.now()
-    cycle.save(update_fields=["status", "closed_at", "updated_at"])
+    # Close the cycle only once no pending entries remain — confirming a
+    # subset, or confirming nothing at all, must not close it.
+    has_pending = ContributionEntry.objects.filter(
+        tenant=cycle.tenant,
+        cycle=cycle,
+        status=ContributionEntry.Status.PENDING,
+    ).exists()
+    if not has_pending and cycle.status != cycle.Status.CLOSED:
+        cycle.status = cycle.Status.CLOSED
+        cycle.closed_at = timezone.now()
+        cycle.save(update_fields=["status", "closed_at", "updated_at"])
 
     return confirmed_count
 

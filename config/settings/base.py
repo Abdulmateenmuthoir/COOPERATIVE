@@ -226,6 +226,15 @@ DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@cooperative-p
 BREVO_API_KEY = config("BREVO_API_KEY", default="")
 BREVO_SENDER_EMAIL = config("BREVO_SENDER_EMAIL", default="")
 BREVO_SENDER_NAME = config("BREVO_SENDER_NAME", default="Cooperative Management Platform")
+SENDLIBERTY_API_KEY = config("SENDLIBERTY_API_KEY", default="")
+# Must be the Gmail/Google Workspace address connected in the SendLiberty
+# dashboard — optionally with a display name: '"ACADA Cooperative" <addr>'.
+SENDLIBERTY_FROM = config("SENDLIBERTY_FROM", default="")
+# SendLiberty API keys can be restricted to allowed origins. This backend
+# calls the API server-to-server, so set this to origin(s) you whitelist in
+# the dashboard — comma-separated; the first entry is sent as the Origin
+# header (e.g. "http://localhost:3000,https://app.example.com").
+SENDLIBERTY_ORIGIN = config("SENDLIBERTY_ORIGIN", default="")
 PASSWORD_RESET_TIMEOUT = config("PASSWORD_RESET_TIMEOUT", default=60 * 60 * 24, cast=int)
 
 # ─── Platform Constants ────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 """
 Contributions app views — Plans, Cycles, Entries, Ledger, and Member Balance.
 """
+from django.db import IntegrityError, transaction
 from django.utils import timezone
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -106,12 +107,18 @@ class ContributionCycleViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
         return [IsExecutiveOrAbove()]
     def perform_create(self, serializer):
         """Create a new cycle and auto-generate entries for all active members."""
-        cycle = serializer.save(
-            tenant=self.request.tenant,
-            generated_by=self.request.user,
-            generated_at=timezone.now(),
-        )
-        entries_count = generate_cycle_entries(cycle)
+        try:
+            with transaction.atomic():
+                cycle = serializer.save(
+                    tenant=self.request.tenant,
+                    generated_by=self.request.user,
+                    generated_at=timezone.now(),
+                )
+                entries_count = generate_cycle_entries(cycle)
+        except IntegrityError:
+            raise serializers.ValidationError(
+                {"cycle_month": "A contribution cycle already exists for this month and year."}
+            )
 
         create_audit_log(
             request=self.request,

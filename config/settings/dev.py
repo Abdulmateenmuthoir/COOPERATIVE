@@ -16,6 +16,10 @@ REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {  # noqa: F405
 "user": "1000/day",  # generous for local dev
 }
 
+# No Redis broker is required for local development: run Celery tasks
+# (currently just transactional email) inline instead of queueing them.
+CELERY_TASK_ALWAYS_EAGER = True  # noqa: F405
+
 # Disable the schema generation in dev to avoid leaking internal endpoints
 SPECTACULAR_SETTINGS = {
     "TITLE": "Cooperative Management SaaS Platform",

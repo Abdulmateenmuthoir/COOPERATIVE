@@ -31,6 +31,8 @@ services:
       # custom domains:
       #   ALLOWED_HOSTS=api.example.com
       #   CSRF_TRUSTED_ORIGINS=https://api.example.com
+      # Browser origins allowed to call this API (the Vercel frontend).
+      # Comma-separate if you serve the app from more than one domain.
       - key: CORS_ALLOWED_ORIGINS
         sync: false
       - key: DATABASE_URL
@@ -53,6 +55,52 @@ services:
         value: "30"
       - key: JWT_REFRESH_TOKEN_LIFETIME_DAYS
         value: "7"
+
+  # Celery worker — consumes queued tasks (transactional email via
+  # SendLiberty). Without this service, queue_email() tasks pile up in
+  # Redis and no mail is ever sent.
+  - type: worker
+    name: acada-cooperative-worker
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    startCommand: celery -A config worker -l info
+    envVars:
+      - key: DJANGO_ENV
+        value: prod
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: acada-cooperative-db
+          property: connectionString
+      - key: REDIS_URL
+        fromDatabase:
+          name: acada-cooperative-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromDatabase:
+          name: acada-cooperative-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromDatabase:
+          name: acada-cooperative-redis
+          property: connectionString
+      # SendLiberty transactional email — set these in the Render dashboard.
+      # SENDLIBERTY_FROM must be the Gmail/Workspace address connected in
+      # the SendLiberty dashboard; SENDLIBERTY_ORIGIN must match an origin
+      # whitelisted on the API key.
+      - key: SENDLIBERTY_API_KEY
+        sync: false
+      - key: SENDLIBERTY_FROM
+        sync: false
+      - key: SENDLIBERTY_ORIGIN
+        sync: false
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.console.EmailBackend
 
 databases:
   - name: acada-cooperative-db

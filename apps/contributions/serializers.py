@@ -1,6 +1,7 @@
 """
 Contributions app serializers.
 """
+from django.utils import timezone
 from rest_framework import serializers
 from decimal import Decimal
 
@@ -72,6 +73,32 @@ class ContributionCycleSerializer(serializers.ModelSerializer):
         if not obj.generated_by:
             return None
         return obj.generated_by.full_name
+
+    def validate(self, attrs):
+        month = attrs.get("cycle_month", getattr(self.instance, "cycle_month", None))
+        year = attrs.get("cycle_year", getattr(self.instance, "cycle_year", None))
+
+        if month is not None and not 1 <= month <= 12:
+            raise serializers.ValidationError({"cycle_month": "Month must be between 1 and 12."})
+        if year is not None and not 1900 <= year <= 2100:
+            raise serializers.ValidationError({"cycle_year": "Enter a valid year."})
+
+        # unique_together is (tenant, cycle_month, cycle_year); tenant is set
+        # by the view, so the duplicate check lives here rather than in
+        # UniqueTogetherValidator, which cannot see request.tenant.
+        request = self.context.get("request")
+        tenant = getattr(request, "tenant", None)
+        if tenant is not None and month is not None and year is not None:
+            duplicate = ContributionCycle.objects.filter(
+                tenant=tenant, cycle_month=month, cycle_year=year
+            )
+            if self.instance is not None:
+                duplicate = duplicate.exclude(pk=self.instance.pk)
+            if duplicate.exists():
+                raise serializers.ValidationError(
+                    {"cycle_month": "A contribution cycle already exists for this month and year."}
+                )
+        return attrs
 
 
 class ContributionEntrySerializer(serializers.ModelSerializer):
@@ -208,6 +235,17 @@ class ExitRequestSerializer(serializers.ModelSerializer):
         model = ExitRequest
         fields = ["id", "member_profile", "requested_exit_date", "reason", "status", "gross_contribution_balance", "deductions", "proposed_payable", "decision_by", "decision_reason", "decided_at", "policy_version", "payment_reference", "created_at"]
         read_only_fields = ["id", "member_profile", "status", "gross_contribution_balance", "deductions", "proposed_payable", "decision_by", "decision_reason", "decided_at", "policy_version", "payment_reference", "created_at"]
+
+    def validate(self, attrs):
+        exit_date = attrs.get(
+            "requested_exit_date",
+            getattr(self.instance, "requested_exit_date", None),
+        )
+        if exit_date is not None and exit_date < timezone.localdate():
+            raise serializers.ValidationError(
+                {"requested_exit_date": "Exit date cannot be in the past."}
+            )
+        return attrs
 
 
 class ExitReviewSerializer(serializers.Serializer):
