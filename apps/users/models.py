@@ -206,6 +206,11 @@ class Membership(TenantScopedModel):
         related_name="approved_memberships",
     )
     approved_at = models.DateTimeField(null=True, blank=True)
+    onboarding_snoozed_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Snoozes the society-admin onboarding wizard until this time.",
+    )
 
     class Meta:
         unique_together = [("tenant", "user")]

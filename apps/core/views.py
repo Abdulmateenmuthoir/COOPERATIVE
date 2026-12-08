@@ -42,7 +42,7 @@ class TenantViewSet(viewsets.ModelViewSet):
 
     # Actions a SOCIETY_ADMIN may perform on their own tenant.
     # These are *action names* (the method names), not URL paths.
-    SOCIETY_ADMIN_ACTIONS = ["retrieve", "branding", "tenant_settings", "rules", "onboarding"]
+    SOCIETY_ADMIN_ACTIONS = ["retrieve", "branding", "tenant_settings", "rules", "onboarding", "onboarding_snooze"]
 
     def get_permissions(self):
         if self.action in self.SOCIETY_ADMIN_ACTIONS:
@@ -192,8 +192,13 @@ class TenantViewSet(viewsets.ModelViewSet):
         """
         tenant = self.get_object()
 
-        from apps.contributions.models import ContributionCycle, ContributionPlan
-        from apps.users.models import Membership, Role
+        from apps.contributions.models import (
+            ContributionCycle,
+            ContributionPlan,
+            ShareProduct,
+        )
+        from apps.loans.models import LoanProduct
+        from apps.users.models import Membership, MemberProfile, Role
 
         active_memberships = Membership.objects.filter(
             tenant=tenant, status=Membership.Status.ACTIVE
@@ -201,6 +206,23 @@ class TenantViewSet(viewsets.ModelViewSet):
         admin_role_ids = Role.objects.filter(
             tenant=tenant, code="SOCIETY_ADMIN"
         ).values_list("id", flat=True)
+        officer_role_ids = Role.objects.filter(
+            tenant=tenant, code__in=["EXECUTIVE", "COMMITTEE_MEMBER"]
+        ).values_list("id", flat=True)
+
+        # Payroll completeness — share of active non-admin members whose
+        # profile carries a payroll number (deduction schedules key off it).
+        member_memberships = active_memberships.exclude(role_id__in=admin_role_ids)
+        member_count = member_memberships.count()
+        profiles_with_payroll = MemberProfile.objects.filter(
+            tenant=tenant,
+            user__memberships__in=member_memberships,
+        ).exclude(payroll_no="").count()
+        payroll_detail = (
+            f"{profiles_with_payroll}/{member_count} members have payroll numbers"
+            if member_count
+            else "No members yet"
+        )
 
         steps = [
             {
@@ -209,19 +231,38 @@ class TenantViewSet(viewsets.ModelViewSet):
                 "done": TenantRuleSet.objects.filter(tenant=tenant).exists(),
             },
             {
-                "key": "admin_active",
-                "label": "Society admin activated",
-                "done": active_memberships.filter(role_id__in=admin_role_ids).exists(),
+                "key": "executives_invited",
+                "label": "Executive team invited",
+                "done": active_memberships.filter(role_id__in=officer_role_ids).exists(),
             },
             {
                 "key": "members_imported",
                 "label": "Members invited",
-                "done": active_memberships.exclude(role_id__in=admin_role_ids).exists(),
+                "done": member_memberships.exists(),
             },
             {
                 "key": "contribution_plan",
-                "label": "Contribution plan created",
+                "label": "Savings plan created",
                 "done": ContributionPlan.objects.filter(tenant=tenant).exists(),
+            },
+            {
+                "key": "share_product",
+                "label": "Share capital product created",
+                "optional": True,
+                "done": ShareProduct.objects.filter(tenant=tenant).exists(),
+            },
+            {
+                "key": "loan_product",
+                "label": "Loan product created",
+                "optional": True,
+                "done": LoanProduct.objects.filter(tenant=tenant).exists(),
+            },
+            {
+                "key": "member_profiles_complete",
+                "label": "Member payroll data",
+                "optional": True,
+                "done": member_count > 0 and profiles_with_payroll == member_count,
+                "detail": payroll_detail,
             },
             {
                 "key": "first_cycle",
@@ -230,7 +271,18 @@ class TenantViewSet(viewsets.ModelViewSet):
             },
         ]
 
+        required = [s for s in steps if not s.get("optional")]
         completed = sum(1 for s in steps if s["done"])
+
+        # The caller's own snooze state — platform admins and users with no
+        # membership in this tenant simply get null.
+        membership = Membership.objects.filter(tenant=tenant, user=request.user).first()
+        snoozed_until = (
+            membership.onboarding_snoozed_until.isoformat()
+            if membership and membership.onboarding_snoozed_until
+            else None
+        )
+
         return Response(
             {
                 "tenant": str(tenant.id),
@@ -238,9 +290,34 @@ class TenantViewSet(viewsets.ModelViewSet):
                 "steps": steps,
                 "completed": completed,
                 "total": len(steps),
-                "complete": completed == len(steps),
+                "complete": all(s["done"] for s in required),
+                "snoozed_until": snoozed_until,
             }
         )
+
+    @action(detail=True, methods=["post"], url_path="onboarding/snooze")
+    def onboarding_snooze(self, request, pk=None):
+        """
+        POST /api/v1/platform/tenants/{id}/onboarding/snooze/
+
+        Snoozes the onboarding wizard for the calling admin for 3 days.
+        """
+        from django.utils import timezone
+        from apps.users.models import Membership
+
+        tenant = self.get_object()
+        membership = Membership.objects.filter(
+            tenant=tenant, user=request.user
+        ).first()
+        if membership is None:
+            return Response(
+                {"detail": "No membership in this society."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        membership.onboarding_snoozed_until = timezone.now() + timezone.timedelta(days=3)
+        membership.save(update_fields=["onboarding_snoozed_until", "updated_at"])
+        return Response({"snoozed_until": membership.onboarding_snoozed_until.isoformat()})
 
     def _audit(self, request, tenant, action_code, description):
         """Record a configuration change. Platform paths have no request.tenant."""

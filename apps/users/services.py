@@ -38,7 +38,7 @@ def _send_invite_email(user, tenant, temp_password, request):
 
     continuation_url = (
         f"{settings.FRONTEND_URL}/accept-invitation"
-        f"?uid={urlsafe_base64_encode(force_bytes(user.pk)).decode()}"
+        f"?uid={urlsafe_base64_encode(force_bytes(user.pk))}"
         f"&token={default_token_generator.make_token(user)}"
     )
 
