@@ -62,7 +62,7 @@ class UserAccount(AbstractBaseUser, PermissionsMixin):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True, db_index=True)
-    phone = models.CharField(max_length=20, blank=True, default="")
+    phone = models.CharField(max_length=32, blank=True, default="")
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
@@ -250,7 +250,7 @@ class MemberProfile(TenantScopedModel):
     )
     date_of_birth = models.DateField(null=True, blank=True)
     next_of_kin_name = models.CharField(max_length=200, blank=True, default="")
-    next_of_kin_phone = models.CharField(max_length=20, blank=True, default="")
+    next_of_kin_phone = models.CharField(max_length=32, blank=True, default="")
     bank_name = models.CharField(max_length=100, blank=True, default="")
     bank_account_no = models.CharField(max_length=20, blank=True, default="")
     joined_at = models.DateField(

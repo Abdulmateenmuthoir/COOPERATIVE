@@ -39,7 +39,7 @@ class Tenant(TimestampedModel):
         max_length=20, choices=OnboardingState.choices, default=OnboardingState.PENDING
     )
     primary_contact_email = models.EmailField(help_text="Primary contact email for the cooperative leadership.")
-    primary_contact_phone = models.CharField(max_length=20, blank=True, default="")
+    primary_contact_phone = models.CharField(max_length=32, blank=True, default="")
     institution_name = models.CharField(
         max_length=255,
         blank=True,

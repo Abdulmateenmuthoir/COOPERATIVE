@@ -210,6 +210,15 @@ class UserAccountSerializer(serializers.ModelSerializer):
 class MemberProfileSerializer(serializers.ModelSerializer):
     """Member profile with tenant-specific institutional data."""
 
+    next_of_kin_phone = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        error_messages={
+            "max_length": "Phone number is too long — use international format like +234 801 234 5678."
+        },
+    )
+
     class Meta:
         model = MemberProfile
         fields = [
@@ -333,7 +342,14 @@ class MemberCreateSerializer(serializers.Serializer):
     email = serializers.EmailField()
     first_name = serializers.CharField(max_length=100)
     last_name = serializers.CharField(max_length=100)
-    phone = serializers.CharField(max_length=20, required=False, default="")
+    phone = serializers.CharField(
+        max_length=32,
+        required=False,
+        default="",
+        error_messages={
+            "max_length": "Phone number is too long — use international format like +234 801 234 5678."
+        },
+    )
     role_code = serializers.CharField(max_length=50, default="MEMBER")
     employee_no = serializers.CharField(max_length=50, required=False, default="")
     payroll_no = serializers.CharField(max_length=50, required=False, default="")

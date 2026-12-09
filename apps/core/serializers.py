@@ -60,12 +60,23 @@ class TenantListSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at"]
 
 
+PHONE_MAX_LENGTH_ERROR = {
+    "max_length": "Phone number is too long — use international format like +234 801 234 5678."
+}
+
+
 class TenantDetailSerializer(serializers.ModelSerializer):
     """Full detail serializer for tenant management."""
 
     branding = TenantBrandingSerializer(read_only=True)
     settings = TenantSettingsSerializer(read_only=True)
     active_rule_set = serializers.SerializerMethodField()
+    primary_contact_phone = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        error_messages=PHONE_MAX_LENGTH_ERROR,
+    )
 
     class Meta:
         model = Tenant
@@ -108,6 +119,12 @@ class TenantCreateSerializer(serializers.ModelSerializer):
     admin_first_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
     admin_last_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
     seed_default_rules = serializers.BooleanField(default=True)
+    primary_contact_phone = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        error_messages=PHONE_MAX_LENGTH_ERROR,
+    )
 
     class Meta:
         model = Tenant
