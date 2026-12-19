@@ -1,4 +1,6 @@
 """Loans app serializers."""
+import os
+
 from rest_framework import serializers
 
 from .models import (
@@ -104,6 +106,9 @@ class LoanApplicationDetailSerializer(serializers.ModelSerializer):
     product = LoanProductSerializer(source="loan_product", read_only=True)
     guarantors = LoanGuarantorSerializer(many=True, read_only=True)
     approval_steps = LoanApprovalStepSerializer(many=True, read_only=True)
+    has_payslip = serializers.SerializerMethodField()
+    payslip_url = serializers.SerializerMethodField()
+    affordability_benchmark = serializers.SerializerMethodField()
 
     class Meta:
         model = LoanApplication
@@ -111,7 +116,8 @@ class LoanApplicationDetailSerializer(serializers.ModelSerializer):
             "id", "member_profile", "member_name", "product",
             "amount_requested", "purpose", "term_months", "status",
             "rule_evaluation", "evaluated_at", "rejection_reason",
-            "terms_snapshot", "submitted_at", "guarantors", "approval_steps", "created_at",
+            "terms_snapshot", "submitted_at", "guarantors", "approval_steps",
+            "has_payslip", "payslip_url", "affordability_benchmark", "created_at",
         ]
         read_only_fields = [
             "id", "status", "rule_evaluation", "evaluated_at",
@@ -120,6 +126,22 @@ class LoanApplicationDetailSerializer(serializers.ModelSerializer):
 
     def get_member_name(self, obj):
         return obj.member_profile.user.full_name
+
+    def get_has_payslip(self, obj):
+        return bool(obj.payslip)
+
+    def get_payslip_url(self, obj):
+        # The file itself is served by an authenticated endpoint — media URLs
+        # are not exposed, and payslips are sensitive salary documents.
+        if not obj.payslip:
+            return None
+        return f"/loans/applications/{obj.id}/payslip/"
+
+    def get_affordability_benchmark(self, obj):
+        """The society's minimum retained-salary ratio for loan reviews."""
+        from .services import min_disposable_income_ratio
+
+        return str(min_disposable_income_ratio(obj.tenant))
 
 
 class LoanGuaranteeRequestSerializer(serializers.ModelSerializer):
@@ -171,6 +193,15 @@ class LoanGuaranteeRequestSerializer(serializers.ModelSerializer):
         return str(guarantor.id) if guarantor else None
 
 
+PAYSLIP_MAX_BYTES = 5 * 1024 * 1024
+PAYSLIP_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
+PAYSLIP_CONTENT_TYPES = {
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+}
+
+
 class LoanApplicationCreateSerializer(serializers.ModelSerializer):
     guarantor_member_ids = serializers.ListField(
         child=serializers.UUIDField(),
@@ -178,13 +209,28 @@ class LoanApplicationCreateSerializer(serializers.ModelSerializer):
         default=list,
         help_text="List of MemberProfile IDs to serve as guarantors.",
     )
+    payslip = serializers.FileField()
 
     class Meta:
         model = LoanApplication
         fields = [
             "loan_product", "amount_requested", "purpose",
-            "term_months", "guarantor_member_ids",
+            "term_months", "guarantor_member_ids", "payslip",
         ]
+
+    def validate_payslip(self, value):
+        ext = os.path.splitext(value.name or "")[1].lower()
+        if ext not in PAYSLIP_EXTENSIONS:
+            raise serializers.ValidationError(
+                "Upload a PDF or image (JPG/PNG) of your latest payslip."
+            )
+        if value.content_type and value.content_type not in PAYSLIP_CONTENT_TYPES:
+            raise serializers.ValidationError(
+                "Payslip must be a PDF or an image (JPG/PNG)."
+            )
+        if value.size > PAYSLIP_MAX_BYTES:
+            raise serializers.ValidationError("Payslip must be 5 MB or smaller.")
+        return value
 
     def validate_loan_product(self, product):
         request = self.context.get("request")

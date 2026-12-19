@@ -2,6 +2,7 @@
 Loans app views — Loan Products, Applications, Guarantors, Approval, and Repayments.
 """
 from django.db.models import Q
+from django.http import FileResponse
 from decimal import Decimal, InvalidOperation
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -40,6 +41,7 @@ from .services import (
     default_interest_method,
     default_interest_rate,
     effective_max_term_months,
+    payslip_review_mode,
 )
 
 
@@ -409,7 +411,11 @@ class LoanApplicationViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
         application.rule_evaluation = result.to_dict()
         application.evaluated_at = timezone.now()
 
-        if result.eligible and result.approval_mode == "auto":
+        # Societies that require payslip review get a human decision on every
+        # application — auto-approval would skip reading the payslip entirely.
+        review_required = payslip_review_mode(self.request.tenant) == "required"
+
+        if result.eligible and result.approval_mode == "auto" and not review_required:
             application.save()
             # auto_approve creates the Loan and repayment schedule, then marks disbursed.
             LoanApprovalEngine.auto_approve(application)
@@ -432,6 +438,41 @@ class LoanApplicationViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
             entity_type="LoanApplication",
             entity_id=str(application.id),
         )
+
+    @action(detail=True, methods=["get"], url_path="payslip")
+    def payslip(self, request, pk=None):
+        """
+        GET /api/v1/loans/applications/{id}/payslip/
+
+        Streams the uploaded payslip. Only the applicant and society officers
+        may read it — guarantors get the restricted application view and are
+        refused here too.
+        """
+        application = self.get_object()
+
+        if not application.payslip:
+            return Response(
+                {"detail": "No payslip was uploaded with this application."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not self._viewer_is_officer_or_applicant():
+            return Response(
+                {"detail": "You do not have access to this payslip."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        import mimetypes
+
+        filename = application.payslip.name.rsplit("/", 1)[-1]
+        content_type = (
+            mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        )
+        response = FileResponse(
+            application.payslip.open("rb"), content_type=content_type
+        )
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        return response
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve_or_reject(self, request, pk=None):

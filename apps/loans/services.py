@@ -27,6 +27,16 @@ The rule set's ``loan`` section understands these keys:
     A society-wide ceiling on the repayment term. A product may offer less
     than this, never more.
 
+``min_disposable_income_ratio``
+    The fraction of a member's salary that must remain after loan deductions
+    (default ``0.3333`` — one third). Displayed to reviewers as the society's
+    affordability benchmark when they read the uploaded payslip.
+
+``payslip_review``
+    ``"advisory"`` (default) attaches the payslip as evidence without changing
+    the approval path; ``"required"`` escalates every application to the
+    executives so a person always reads the payslip before a decision.
+
 Every key is optional and every value is validated before use — a typo in
 the JSON falls back to the product's own setting rather than breaking a
 loan application.
@@ -118,6 +128,34 @@ def effective_max_term_months(tenant, product) -> int:
     return min(ceiling, product.max_term_months)
 
 
+DEFAULT_DISPOSABLE_INCOME_RATIO = Decimal("0.3333")
+
+
+def min_disposable_income_ratio(tenant) -> Decimal:
+    """
+    The fraction of salary a member must keep after loan deductions.
+
+    Reads ``rules.loan.min_disposable_income_ratio`` — a fraction such as
+    ``0.33`` — falling back to one third when unset or malformed. Values are
+    clamped to [0, 1] so a typo cannot produce nonsense guidance.
+    """
+    policy = get_loan_policy(tenant)
+    ratio = _as_decimal(policy.get("min_disposable_income_ratio"))
+    if ratio is None:
+        return DEFAULT_DISPOSABLE_INCOME_RATIO
+    return min(max(ratio, Decimal("0")), Decimal("1"))
+
+
+def payslip_review_mode(tenant) -> str:
+    """
+    ``"required"`` when the society wants every application reviewed by an
+    officer (so the payslip is always read), otherwise ``"advisory"``.
+    """
+    policy = get_loan_policy(tenant)
+    mode = policy.get("payslip_review")
+    return "required" if mode == "required" else "advisory"
+
+
 __all__ = [
     "FLAT",
     "REDUCING",
@@ -127,5 +165,7 @@ __all__ = [
     "effective_max_term_months",
     "get_active_rule_set",
     "get_loan_policy",
+    "min_disposable_income_ratio",
+    "payslip_review_mode",
     "society_max_term_months",
 ]

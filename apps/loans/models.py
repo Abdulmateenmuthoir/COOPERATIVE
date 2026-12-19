@@ -117,6 +117,12 @@ class LoanApplication(TenantScopedModel):
     amount_requested = models.DecimalField(max_digits=12, decimal_places=2)
     purpose = models.TextField(help_text="Reason for the loan.")
     term_months = models.PositiveIntegerField(help_text="Requested repayment period in months.")
+    payslip = models.FileField(
+        upload_to="payslips/%Y/%m/",
+        null=True,
+        blank=True,
+        help_text="Latest payslip — evidence for the affordability review.",
+    )
     status = models.CharField(
         max_length=30, choices=Status.choices, default=Status.DRAFT, db_index=True
     )
