@@ -345,17 +345,18 @@ class MemberCreateSerializer(serializers.Serializer):
     phone = serializers.CharField(
         max_length=32,
         required=False,
+        allow_blank=True,
         default="",
         error_messages={
             "max_length": "Phone number is too long — use international format like +234 801 234 5678."
         },
     )
-    role_code = serializers.CharField(max_length=50, default="MEMBER")
-    employee_no = serializers.CharField(max_length=50, required=False, default="")
-    payroll_no = serializers.CharField(max_length=50, required=False, default="")
-    department = serializers.CharField(max_length=200, required=False, default="")
-    faculty = serializers.CharField(max_length=200, required=False, default="")
-    designation = serializers.CharField(max_length=200, required=False, default="")
+    role_code = serializers.CharField(max_length=50, required=False, allow_blank=True, default="MEMBER")
+    employee_no = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    payroll_no = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    department = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    faculty = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    designation = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
     def validate_email(self, value):
         # Check if user already has membership in this tenant
@@ -368,6 +369,10 @@ class MemberCreateSerializer(serializers.Serializer):
         return value
 
     def validate_role_code(self, value):
+        # Blank means "use the default member role" — clients that send every
+        # form field (including untouched optional ones) hit this path.
+        if not value:
+            return "MEMBER"
         # Tenant-scoped roles only: a society admin must never be able to hand
         # out a platform role (SUPER_ADMIN) by posting role_code directly.
         if not Role.objects.filter(code=value, scope=Role.Scope.TENANT).exists():

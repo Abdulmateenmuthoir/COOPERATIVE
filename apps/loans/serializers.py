@@ -309,8 +309,8 @@ class LoanSerializer(serializers.ModelSerializer):
 class LoanApprovalSerializer(serializers.Serializer):
     """Serializer for manual loan approval/rejection."""
     decision = serializers.ChoiceField(choices=["approve", "reject"])
-    reason = serializers.CharField(required=False, default="")
-    comments = serializers.CharField(required=False, default="")
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+    comments = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class EligibilityCheckSerializer(serializers.Serializer):

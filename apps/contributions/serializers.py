@@ -137,7 +137,7 @@ class ContributionEntrySerializer(serializers.ModelSerializer):
 class ContributionConfirmSerializer(serializers.Serializer):
     """Serializer for confirming a single contribution entry."""
     amount_received = serializers.DecimalField(max_digits=12, decimal_places=2)
-    source_reference = serializers.CharField(max_length=200, required=False, default="")
+    source_reference = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
 
 class BulkConfirmSerializer(serializers.Serializer):
