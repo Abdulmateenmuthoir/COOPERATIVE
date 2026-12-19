@@ -32,3 +32,9 @@ Pillow==13.0.0
 # ─── Production server / static files ──────────────────────────────────
 gunicorn==23.0.0
 whitenoise==6.12.0
+
+# ─── Object storage (S3-compatible — Cloudflare R2 in production) ──────
+# Only activated when AWS_STORAGE_BUCKET_NAME is set (see prod.py);
+# local development keeps using the filesystem backend.
+django-storages[s3]==1.14.6
+boto3==1.40.61

@@ -100,15 +100,45 @@ if _database_url:
         }
     }
 
-# ─── Static files ──────────────────────────────────────────────────────
+# ─── Static & media files ──────────────────────────────────────────────
 # Hashed, pre-compressed files served by WhiteNoise straight from the container.
 # Requires `python manage.py collectstatic` during the build step.
+#
+# Media (payslips, member-import CSVs, schedule exports) goes to an
+# S3-compatible bucket — Cloudflare R2 in production — because Render's
+# filesystem is ephemeral and uploads would vanish on every deploy.
+# When AWS_STORAGE_BUCKET_NAME is unset the local filesystem backend is
+# kept, so development and one-off containers still work without R2.
+USE_S3_STORAGE = bool(config("AWS_STORAGE_BUCKET_NAME", default=""))
+
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {
+        "BACKEND": (
+            "storages.backends.s3.S3Storage"
+            if USE_S3_STORAGE
+            else "django.core.files.storage.FileSystemStorage"
+        ),
+    },
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 # Never 500 a page because a template referenced an asset missing from the manifest.
 WHITENOISE_MANIFEST_STRICT = False
+
+if USE_S3_STORAGE:
+    # R2 is S3-compatible: endpoint + "auto" region + s3v4 signatures.
+    # AWS_DEFAULT_ACL=None because R2 buckets don't implement ACLs — access
+    # is governed by bucket policies, and every object stays private.
+    AWS_STORAGE_BUCKET_NAME = config("AWS_STORAGE_BUCKET_NAME")
+    AWS_S3_ENDPOINT_URL = config("AWS_S3_ENDPOINT_URL", default="")
+    AWS_ACCESS_KEY_ID = config("AWS_ACCESS_KEY_ID", default="")
+    AWS_SECRET_ACCESS_KEY = config("AWS_SECRET_ACCESS_KEY", default="")
+    AWS_S3_REGION_NAME = config("AWS_S3_REGION_NAME", default="auto")
+    AWS_S3_SIGNATURE_VERSION = "s3v4"
+    AWS_DEFAULT_ACL = None
+    # .url generates presigned GETs — keeps any direct file links working
+    # without making the bucket public.
+    AWS_QUERYSTRING_AUTH = True
+    AWS_QUERYSTRING_EXPIRE = config("AWS_QUERYSTRING_EXPIRE", default=3600, cast=int)
 
 # ─── Celery ────────────────────────────────────────────────────────────
 # No Redis/broker on this deployment — run tasks inline instead. Email is
