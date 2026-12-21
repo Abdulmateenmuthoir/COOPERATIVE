@@ -130,6 +130,22 @@ def confirm_contribution(entry, amount_received, confirmed_by, source_reference=
             balance_after=current_balance + amount_received,
         )
 
+    # Payment claims still waiting on this entry are moot — the payment was
+    # recorded directly by an officer, or confirmed through another claim.
+    from apps.contributions.models import ContributionClaim
+
+    for claim in entry.claims.filter(status=ContributionClaim.Status.SUBMITTED):
+        claim.status = ContributionClaim.Status.CANCELLED
+        claim.reviewed_by = confirmed_by
+        claim.reviewed_at = timezone.now()
+        claim.review_note = "Recorded directly by an officer."
+        claim.save(
+            update_fields=[
+                "status", "reviewed_by", "reviewed_at", "review_note", "updated_at"
+            ]
+        )
+        _notify_claim_closed(claim)
+
     return entry
 
 
@@ -327,3 +343,198 @@ def get_member_contribution_summary(member_profile):
             Decimal("0.00"),
         ),
     }
+
+
+# ─── Payment claims ────────────────────────────────────────────────────
+#
+# Members self-report contribution payments; officers confirm or reject.
+# A claim never writes to the ledger itself — confirmation goes through
+# confirm_contribution so the entry, ledger and claim stay consistent.
+
+CLAIMABLE_ENTRY_STATUSES = {
+    "pending", "partial", "missed", "late",
+}
+
+OFFCER_ROLE_CODES = ("SOCIETY_ADMIN", "EXECUTIVE")
+
+
+def _officer_users(tenant):
+    """Active users holding a society-admin or executive membership."""
+    from apps.users.models import Membership, UserAccount
+
+    return UserAccount.objects.filter(
+        memberships__tenant=tenant,
+        memberships__status=Membership.Status.ACTIVE,
+        memberships__role__code__in=OFFCER_ROLE_CODES,
+    ).distinct()
+
+
+def _notify_claim_submitted(claim):
+    from apps.notifications.services import send_notification
+    from apps.notifications.models import Notification
+
+    member_name = claim.member_profile.user.full_name
+    period = claim.entry.cycle.period_display
+    for officer in _officer_users(claim.tenant):
+        send_notification(
+            user=officer,
+            title="Contribution payment claim",
+            message=(
+                f"{member_name} reports paying ₦{claim.amount} for {period}."
+                + (f" Reference: {claim.reference}." if claim.reference else "")
+            ),
+            notification_type=Notification.NotificationType.INFO,
+            context_data={
+                "kind": "contribution_claim",
+                "claim_id": str(claim.id),
+            },
+            tenant=claim.tenant,
+        )
+
+
+def _notify_claim_reviewed(claim):
+    from apps.notifications.services import send_notification
+    from apps.notifications.models import Notification
+
+    period = claim.entry.cycle.period_display
+    if claim.status == claim.Status.CONFIRMED:
+        title = "Contribution claim confirmed"
+        message = f"Your ₦{claim.amount} payment for {period} was confirmed."
+        ntype = Notification.NotificationType.SUCCESS
+    elif claim.status == claim.Status.REJECTED:
+        title = "Contribution claim rejected"
+        message = f"Your ₦{claim.amount} payment claim for {period} was rejected."
+        if claim.review_note:
+            message = f"{message} Reason: {claim.review_note}"
+        ntype = Notification.NotificationType.ERROR
+    else:
+        # Cancelled — the entry was recorded directly by an officer.
+        title = "Contribution claim closed"
+        message = (
+            f"Your payment claim for {period} was closed because the "
+            "contribution was recorded directly."
+        )
+        ntype = Notification.NotificationType.INFO
+
+    send_notification(
+        user=claim.member_profile.user,
+        title=title,
+        message=message,
+        notification_type=ntype,
+        context_data={
+            "kind": "contribution_claim_review",
+            "claim_id": str(claim.id),
+        },
+        tenant=claim.tenant,
+    )
+
+
+def _notify_claim_closed(claim):
+    """Member-facing notice when a pending claim is auto-cancelled."""
+    _notify_claim_reviewed(claim)
+
+
+@transaction.atomic
+def submit_claim(*, entry, member_profile, user, amount, reference="", note=""):
+    """
+    Create a payment claim for a contribution entry.
+
+    Only the entry's own member may claim, only while the entry is still
+    open (pending/partial/missed/late), and only one open claim per entry.
+    """
+    from rest_framework import serializers
+
+    from apps.contributions.models import ContributionClaim
+
+    if entry.member_profile_id != member_profile.id:
+        raise serializers.ValidationError("You can only claim your own contributions.")
+    if entry.status not in CLAIMABLE_ENTRY_STATUSES:
+        raise serializers.ValidationError(
+            "This contribution is already recorded and cannot be claimed."
+        )
+    if amount is None or amount <= 0:
+        raise serializers.ValidationError("Claim amount must be greater than zero.")
+    if ContributionClaim.objects.filter(
+        tenant=entry.tenant, entry=entry, status=ContributionClaim.Status.SUBMITTED
+    ).exists():
+        raise serializers.ValidationError(
+            "You already have a payment claim awaiting review for this contribution."
+        )
+
+    claim = ContributionClaim.objects.create(
+        tenant=entry.tenant,
+        entry=entry,
+        member_profile=member_profile,
+        amount=amount,
+        reference=reference or "",
+        note=note or "",
+    )
+    _notify_claim_submitted(claim)
+    return claim
+
+
+@transaction.atomic
+def cancel_claim(claim, user):
+    """Member withdraws their own still-submitted claim."""
+    from rest_framework import serializers
+
+    from apps.contributions.models import ContributionClaim
+
+    if claim.member_profile.user_id != user.id:
+        raise serializers.ValidationError("You can only cancel your own claims.")
+    if claim.status != ContributionClaim.Status.SUBMITTED:
+        raise serializers.ValidationError("This claim can no longer be cancelled.")
+
+    claim.status = ContributionClaim.Status.CANCELLED
+    claim.reviewed_at = timezone.now()
+    claim.save(update_fields=["status", "reviewed_at", "updated_at"])
+    return claim
+
+
+@transaction.atomic
+def review_claim(claim, reviewer, approve, review_note=""):
+    """
+    Officer confirms or rejects a submitted claim.
+
+    Confirming records the payment through confirm_contribution — the same
+    path as a direct confirmation — so ledger entries stay identical
+    regardless of how the payment was reported.
+    """
+    from rest_framework import serializers
+
+    from apps.contributions.models import ContributionClaim
+
+    if claim.status != ContributionClaim.Status.SUBMITTED:
+        raise serializers.ValidationError("This claim has already been reviewed.")
+
+    if not approve:
+        claim.status = ContributionClaim.Status.REJECTED
+        claim.review_note = review_note or ""
+    else:
+        # The entry may have been confirmed directly while the claim sat in
+        # the queue — close the claim instead of double-recording.
+        if claim.entry.status == "confirmed":
+            claim.status = ContributionClaim.Status.CANCELLED
+            claim.review_note = "Contribution was already recorded."
+        else:
+            claim.status = ContributionClaim.Status.CONFIRMED
+            claim.review_note = review_note or ""
+
+    claim.reviewed_by = reviewer
+    claim.reviewed_at = timezone.now()
+    claim.save(
+        update_fields=[
+            "status", "reviewed_by", "reviewed_at", "review_note", "updated_at"
+        ]
+    )
+
+    if claim.status == ContributionClaim.Status.CONFIRMED:
+        confirm_contribution(
+            entry=claim.entry,
+            amount_received=claim.amount,
+            confirmed_by=reviewer,
+            source_reference=claim.reference or f"claim:{claim.id}",
+        )
+
+    _notify_claim_reviewed(claim)
+    return claim

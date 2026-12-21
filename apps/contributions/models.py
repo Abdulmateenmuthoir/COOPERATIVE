@@ -442,3 +442,58 @@ class FinancialAdjustment(TenantScopedModel):
 
     def __str__(self):
         return f"Adjustment: {self.member_profile.user.email} {self.adjustment_type} ₦{self.amount}"
+
+
+class ContributionClaim(TenantScopedModel):
+    """
+    A member's self-reported contribution payment awaiting officer review.
+
+    Members cannot mark their own entries confirmed — an officer always
+    makes the final call. A claim links a member_profile + amount +
+    optional payment reference to a specific ContributionEntry. Confirming
+    a claim records the payment through the same path as a direct
+    confirmation; rejecting leaves the entry untouched.
+    """
+
+    class Status(models.TextChoices):
+        SUBMITTED = "submitted", "Submitted"
+        CONFIRMED = "confirmed", "Confirmed"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+
+    entry = models.ForeignKey(
+        ContributionEntry,
+        on_delete=models.CASCADE,
+        related_name="claims",
+    )
+    member_profile = models.ForeignKey(
+        "users.MemberProfile",
+        on_delete=models.CASCADE,
+        related_name="contribution_claims",
+    )
+    amount = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        help_text="Amount the member says they paid.",
+    )
+    reference = models.CharField(
+        max_length=200, blank=True, default="",
+        help_text="Payment reference — transfer slip, receipt or payroll code.",
+    )
+    note = models.TextField(blank=True, default="", help_text="Optional message from the member.")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUBMITTED, db_index=True)
+    reviewed_by = models.ForeignKey(
+        "users.UserAccount",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_contribution_claims",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.CharField(max_length=500, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["tenant", "status"])]
+
+    def __str__(self):
+        return f"Claim: {self.member_profile.user.email} ₦{self.amount} ({self.status})"

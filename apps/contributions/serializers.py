@@ -6,6 +6,7 @@ from rest_framework import serializers
 from decimal import Decimal
 
 from .models import (
+    ContributionClaim,
     ContributionCycle,
     ContributionEntry,
     ContributionPlan,
@@ -106,11 +107,12 @@ class ContributionEntrySerializer(serializers.ModelSerializer):
     member_email = serializers.SerializerMethodField()
     member_payroll_no = serializers.SerializerMethodField()
     confirmed_by_name = serializers.SerializerMethodField()
+    cycle_display = serializers.SerializerMethodField()
 
     class Meta:
         model = ContributionEntry
         fields = [
-            "id", "cycle", "member_profile", "member_name", "member_email",
+            "id", "cycle", "cycle_display", "member_profile", "member_name", "member_email",
             "member_payroll_no", "entry_type", "amount_due", "amount_received",
             "contribution_agreement", "policy_version", "rule_snapshot",
             "source_reference", "status", "confirmed_by", "confirmed_by_name",
@@ -132,6 +134,9 @@ class ContributionEntrySerializer(serializers.ModelSerializer):
         if not obj.confirmed_by:
             return None
         return obj.confirmed_by.full_name
+
+    def get_cycle_display(self, obj):
+        return obj.cycle.period_display
 
 
 class ContributionConfirmSerializer(serializers.Serializer):
@@ -321,3 +326,65 @@ class DividendApprovalSerializer(serializers.Serializer):
 class DividendPaymentSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=["paid", "withheld", "reinvested"])
     payment_reference = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+
+
+class ContributionClaimSerializer(serializers.ModelSerializer):
+    """Read shape for a member's payment claim (member + officer views)."""
+
+    member_name = serializers.SerializerMethodField()
+    member_email = serializers.SerializerMethodField()
+    cycle_id = serializers.SerializerMethodField()
+    cycle_period = serializers.SerializerMethodField()
+    amount_due = serializers.SerializerMethodField()
+    entry_status = serializers.SerializerMethodField()
+    reviewed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ContributionClaim
+        fields = [
+            "id", "entry", "cycle_id", "cycle_period", "entry_status",
+            "member_profile", "member_name", "member_email", "amount",
+            "amount_due", "reference", "note", "status",
+            "reviewed_by", "reviewed_by_name", "reviewed_at", "review_note",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_member_name(self, obj):
+        return obj.member_profile.user.full_name
+
+    def get_member_email(self, obj):
+        return obj.member_profile.user.email
+
+    def get_cycle_id(self, obj):
+        return obj.entry.cycle_id
+
+    def get_cycle_period(self, obj):
+        return obj.entry.cycle.period_display
+
+    def get_amount_due(self, obj):
+        return obj.entry.amount_due
+
+    def get_entry_status(self, obj):
+        return obj.entry.status
+
+    def get_reviewed_by_name(self, obj):
+        return obj.reviewed_by.full_name if obj.reviewed_by else None
+
+
+class ContributionClaimCreateSerializer(serializers.Serializer):
+    """Member submits a payment claim against one of their entries."""
+
+    entry = serializers.PrimaryKeyRelatedField(
+        queryset=ContributionEntry.objects.all()
+    )
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    reference = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=1000)
+
+
+class ContributionClaimReviewSerializer(serializers.Serializer):
+    """Officer confirms or rejects a submitted claim."""
+
+    decision = serializers.ChoiceField(choices=["confirm", "reject"])
+    review_note = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)

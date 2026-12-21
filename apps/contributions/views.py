@@ -16,6 +16,7 @@ from common.permissions import (
 )
 
 from .models import (
+    ContributionClaim,
     ContributionCycle,
     ContributionEntry,
     ContributionPlan,
@@ -31,6 +32,9 @@ from .models import (
 )
 from .serializers import (
     BulkConfirmSerializer,
+    ContributionClaimCreateSerializer,
+    ContributionClaimReviewSerializer,
+    ContributionClaimSerializer,
     ContributionConfirmSerializer,
     ContributionCycleSerializer,
     ContributionEntrySerializer,
@@ -52,9 +56,12 @@ from .serializers import (
 )
 from .services import (
     bulk_confirm_contributions,
+    cancel_claim,
     confirm_contribution,
     generate_cycle_entries,
     get_member_contribution_summary,
+    review_claim,
+    submit_claim,
 )
 
 
@@ -720,3 +727,132 @@ class FinancialLedgerViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelVie
         if member_id:
             qs = qs.filter(member_profile_id=member_id)
         return qs
+
+
+class ContributionClaimViewSet(TenantScopedViewSetMixin, viewsets.GenericViewSet):
+    """
+    Member payment claims for contribution entries.
+
+    GET  /api/v1/contributions/claims/            — own claims (member) or the
+                                                  whole queue (officer roles)
+    POST /api/v1/contributions/claims/            — member reports a payment
+    POST /api/v1/contributions/claims/{id}/cancel/  — member withdraws a claim
+    POST /api/v1/contributions/claims/{id}/review/  — officer confirm/reject
+    GET  /api/v1/contributions/claims/pending-count/ — badge count
+    """
+
+    serializer_class = ContributionClaimSerializer
+    CLAIM_REVIEW_ROLES = ("SOCIETY_ADMIN", "EXECUTIVE", "COMMITTEE_MEMBER")
+
+    def get_permissions(self):
+        if self.action in ["review"]:
+            return [IsExecutiveOrAbove()]
+        return [IsTenantMember()]
+
+    def _viewer_profile(self):
+        from apps.users.models import MemberProfile
+
+        return MemberProfile.objects.filter(
+            tenant=self.request.tenant, user=self.request.user
+        ).first()
+
+    def _viewer_is_officer(self):
+        """SOCIETY_ADMIN/EXECUTIVE/COMMITTEE_MEMBER see the whole queue."""
+        if self.request.user.is_platform_user:
+            return True
+        from apps.users.models import Membership
+
+        return Membership.objects.filter(
+            tenant=self.request.tenant,
+            user=self.request.user,
+            status=Membership.Status.ACTIVE,
+            role__code__in=self.CLAIM_REVIEW_ROLES,
+        ).exists()
+
+    def get_queryset(self):
+        qs = (
+            ContributionClaim.objects.filter(tenant=self.request.tenant)
+            .select_related("entry__cycle", "member_profile__user", "reviewed_by")
+        )
+        if self._viewer_is_officer():
+            return qs
+        profile = self._viewer_profile()
+        if not profile:
+            return qs.none()
+        return qs.filter(member_profile=profile)
+
+    def list(self, request):
+        qs = self.get_queryset()
+        status_filter = request.query_params.get("status")
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        # Officers can narrow to one member or one cycle; members only ever
+        # see their own claims.
+        member_id = request.query_params.get("member_profile")
+        if member_id and self._viewer_is_officer():
+            qs = qs.filter(member_profile_id=member_id)
+        cycle_id = request.query_params.get("cycle")
+        if cycle_id and self._viewer_is_officer():
+            qs = qs.filter(entry__cycle_id=cycle_id)
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page if page is not None else qs, many=True)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
+    def create(self, request):
+        serializer = ContributionClaimCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        profile = self._viewer_profile()
+        if not profile:
+            return Response(
+                {"detail": "Member profile not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        entry = serializer.validated_data["entry"]
+        if entry.tenant_id != request.tenant.id:
+            return Response(
+                {"detail": "Contribution entry not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        claim = submit_claim(
+            entry=entry,
+            member_profile=profile,
+            user=request.user,
+            amount=serializer.validated_data["amount"],
+            reference=serializer.validated_data.get("reference", ""),
+            note=serializer.validated_data.get("note", ""),
+        )
+        return Response(
+            self.get_serializer(claim).data, status=status.HTTP_201_CREATED
+        )
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        claim = self.get_object()
+        claim = cancel_claim(claim, request.user)
+        return Response(self.get_serializer(claim).data)
+
+    @action(detail=True, methods=["post"])
+    @audit_action("review_contribution_claim", "approve", "Reviewed a contribution claim")
+    def review(self, request, pk=None):
+        serializer = ContributionClaimReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        claim = self.get_object()
+        claim = review_claim(
+            claim,
+            reviewer=request.user,
+            approve=serializer.validated_data["decision"] == "confirm",
+            review_note=serializer.validated_data.get("review_note", ""),
+        )
+        return Response(self.get_serializer(claim).data)
+
+    @action(detail=False, methods=["get"], url_path="pending-count")
+    def pending_count(self, request):
+        """Badge count — officers get the queue size, members their own."""
+        qs = self.get_queryset().filter(status=ContributionClaim.Status.SUBMITTED)
+        return Response({"count": qs.count()})

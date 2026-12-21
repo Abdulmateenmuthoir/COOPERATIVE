@@ -3,6 +3,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    ContributionClaimViewSet,
     ContributionCycleViewSet,
     ContributionEntryViewSet,
     ContributionPlanViewSet,
@@ -20,6 +21,7 @@ router = DefaultRouter()
 router.register(r"plans", ContributionPlanViewSet, basename="contribution-plan")
 router.register(r"cycles", ContributionCycleViewSet, basename="contribution-cycle")
 router.register(r"entries", ContributionEntryViewSet, basename="contribution-entry")
+router.register(r"claims", ContributionClaimViewSet, basename="contribution-claim")
 router.register(r"my", MyContributionsViewSet, basename="my-contributions")
 router.register(r"ledger", FinancialLedgerViewSet, basename="financial-ledger")
 router.register(r"shares/products", ShareProductViewSet, basename="share-product")
