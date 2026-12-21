@@ -103,23 +103,30 @@ def notify_member_invitation(user, tenant, temporary_password, continuation_url)
 
     name = escape(user.full_name)
     society = escape(tenant.name)
+    society_code = escape(tenant.code)
     safe_password = escape(temporary_password)
     safe_url = escape(continuation_url, quote=True)
     subject = f"Your {tenant.name} cooperative account is ready"
     text = (
         f"Hello {user.full_name},\n\n"
-        f"Your account for {tenant.name} has been created. Your temporary password is: "
-        f"{temporary_password}\n\n"
+        f"Your account for {tenant.name} has been created.\n"
+        f"Society code: {tenant.code}\n\n"
+        f"Your temporary password is: {temporary_password}\n\n"
         "Continue using this one-time link to choose a permanent password:\n"
         f"{continuation_url}\n\n"
-        "The link expires after 24 hours and becomes invalid after it is used."
+        "The link expires after 24 hours and becomes invalid after it is used.\n\n"
+        "You will need the society code when signing in if your account belongs "
+        "to more than one cooperative."
     )
     html = (
         "<html><body>"
         f"<p>Hello {name},</p><p>Your account for <strong>{society}</strong> is ready.</p>"
+        f"<p>Society code: <strong>{society_code}</strong></p>"
         f"<p>Your temporary password: <strong>{safe_password}</strong></p>"
         f'<p><a href="{safe_url}">Continue and choose a permanent password</a></p>'
         "<p>This one-time link expires after 24 hours and becomes invalid after use.</p>"
+        "<p><small>You will need the society code when signing in if your account "
+        "belongs to more than one cooperative.</small></p>"
         "</body></html>"
     )
     queue_email(user.email, subject, text, html)
