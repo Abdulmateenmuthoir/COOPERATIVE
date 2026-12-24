@@ -27,7 +27,9 @@ from .models import (
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     """
     Custom JWT token serializer that includes tenant_id in the token claims.
-    The client must pass tenant_code to specify which cooperative they're logging into.
+    Cooperative accounts must pass tenant_code to specify which society they
+    are logging into. Platform accounts do not belong to a society and can
+    authenticate without a tenant code.
     """
 
     tenant_code = serializers.CharField(required=False, allow_blank=True)
@@ -87,62 +89,43 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         Work out which cooperative society this login belongs to, and the
         membership that gives the user their role.
 
-        A society code is optional when the user belongs to exactly one
-        society — asking them to type a code they can look up would be
-        needless friction. With no code and no membership (or more than one)
-        there is no unambiguous answer, so the login is refused with a
-        message that says what to do.
+        A society code is required for every cooperative account. A single
+        email can have memberships in multiple societies, so login must
+        explicitly select the intended society.
         """
         from apps.core.models import Tenant
 
-        if tenant_code:
-            try:
-                tenant = Tenant.objects.get(
-                    code=tenant_code, status=Tenant.Status.ACTIVE
-                )
-            except Tenant.DoesNotExist:
-                raise serializers.ValidationError(
-                    {"tenant_code": "Invalid or inactive cooperative society."}
-                )
-
-            membership = (
-                Membership.objects.filter(
-                    tenant=tenant, user=self.user, status=Membership.Status.ACTIVE
-                )
-                .select_related("role")
-                .first()
+        if not tenant_code:
+            raise serializers.ValidationError(
+                {
+                    "tenant_code": "Society code is required. Enter the short code provided by your cooperative."
+                }
             )
 
-            if not membership:
-                raise serializers.ValidationError(
-                    {
-                        "tenant_code": "You are not an active member of this cooperative society."
-                    }
-                )
+        try:
+            tenant = Tenant.objects.get(
+                code=tenant_code, status=Tenant.Status.ACTIVE
+            )
+        except Tenant.DoesNotExist:
+            raise serializers.ValidationError(
+                {"tenant_code": "Invalid or inactive cooperative society."}
+            )
 
-            return tenant, membership
-
-        memberships = list(
+        membership = (
             Membership.objects.filter(
-                user=self.user, status=Membership.Status.ACTIVE
-            ).select_related("tenant", "role")
+                tenant=tenant, user=self.user, status=Membership.Status.ACTIVE
+            )
+            .select_related("role")
+            .first()
         )
 
-        if not memberships:
+        if not membership:
             raise serializers.ValidationError(
                 {
-                    "tenant_code": "You are not a member of any cooperative society. Enter your society code to continue."
+                    "tenant_code": "You are not an active member of this cooperative society. Check the code or ask the society administrator to add your membership."
                 }
             )
 
-        if len(memberships) > 1:
-            raise serializers.ValidationError(
-                {
-                    "tenant_code": "You belong to more than one cooperative society. Enter your society code to choose the one to sign in to."
-                }
-            )
-
-        membership = memberships[0]
         return membership.tenant, membership
 
 
