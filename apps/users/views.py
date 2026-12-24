@@ -501,10 +501,16 @@ class MemberViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
         Change a member's role. SOCIETY_ADMIN only.
         """
         membership = self.get_object()
-        serializer = MemberRoleUpdateSerializer(data=request.data)
+        serializer = MemberRoleUpdateSerializer(
+            data=request.data, context={"request": request}
+        )
         serializer.is_valid(raise_exception=True)
 
-        new_role = Role.objects.get(code=serializer.validated_data["role_code"])
+        new_role = Role.objects.get(
+            code=serializer.validated_data["role_code"],
+            scope=Role.Scope.TENANT,
+            tenant=request.tenant,
+        )
         membership.role = new_role
         membership.save(update_fields=["role", "updated_at"])
         return Response(MemberDetailSerializer(membership).data)

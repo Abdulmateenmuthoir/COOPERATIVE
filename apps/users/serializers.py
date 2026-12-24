@@ -450,7 +450,12 @@ class MemberRoleUpdateSerializer(serializers.Serializer):
     role_code = serializers.CharField(max_length=50)
 
     def validate_role_code(self, value):
-        if not Role.objects.filter(code=value, scope=Role.Scope.TENANT).exists():
+        tenant = getattr(self.context.get("request"), "tenant", None)
+        if not tenant or not Role.objects.filter(
+            code=value,
+            scope=Role.Scope.TENANT,
+            tenant=tenant,
+        ).exists():
             raise serializers.ValidationError(f"Tenant role '{value}' does not exist.")
         return value
 
