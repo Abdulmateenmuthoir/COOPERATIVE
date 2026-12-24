@@ -435,7 +435,7 @@ def _notify_claim_closed(claim):
 
 
 @transaction.atomic
-def submit_claim(*, entry, member_profile, user, amount, reference="", note=""):
+def submit_claim(*, entry, member_profile, user, amount, reference="", note="", receipt=None):
     """
     Create a payment claim for a contribution entry.
 
@@ -467,6 +467,7 @@ def submit_claim(*, entry, member_profile, user, amount, reference="", note=""):
         member_profile=member_profile,
         amount=amount,
         reference=reference or "",
+        receipt=receipt,
         note=note or "",
     )
     _notify_claim_submitted(claim)

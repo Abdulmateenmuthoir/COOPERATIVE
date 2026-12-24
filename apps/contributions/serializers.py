@@ -338,6 +338,7 @@ class ContributionClaimSerializer(serializers.ModelSerializer):
     amount_due = serializers.SerializerMethodField()
     entry_status = serializers.SerializerMethodField()
     reviewed_by_name = serializers.SerializerMethodField()
+    receipt_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ContributionClaim
@@ -346,7 +347,7 @@ class ContributionClaimSerializer(serializers.ModelSerializer):
             "member_profile", "member_name", "member_email", "amount",
             "amount_due", "reference", "note", "status",
             "reviewed_by", "reviewed_by_name", "reviewed_at", "review_note",
-            "created_at",
+            "receipt_name", "created_at",
         ]
         read_only_fields = fields
 
@@ -371,6 +372,9 @@ class ContributionClaimSerializer(serializers.ModelSerializer):
     def get_reviewed_by_name(self, obj):
         return obj.reviewed_by.full_name if obj.reviewed_by else None
 
+    def get_receipt_name(self, obj):
+        return obj.receipt.name.rsplit("/", 1)[-1] if obj.receipt else None
+
 
 class ContributionClaimCreateSerializer(serializers.Serializer):
     """Member submits a payment claim against one of their entries."""
@@ -380,7 +384,28 @@ class ContributionClaimCreateSerializer(serializers.Serializer):
     )
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
     reference = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    receipt = serializers.FileField(required=False, allow_null=True)
     note = serializers.CharField(required=False, allow_blank=True, default="", max_length=1000)
+
+    def validate(self, attrs):
+        if not attrs.get("receipt") and not attrs.get("reference", "").strip():
+            raise serializers.ValidationError(
+                "Add a payment reference or upload a receipt to support your report."
+            )
+        return attrs
+
+    def validate_receipt(self, uploaded_file):
+        if uploaded_file is None:
+            return uploaded_file
+        if uploaded_file.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError("Receipt must be 5 MB or smaller.")
+        extension = uploaded_file.name.rsplit(".", 1)[-1].lower() if "." in uploaded_file.name else ""
+        if extension not in {"pdf", "jpg", "jpeg", "png"}:
+            raise serializers.ValidationError("Upload a PDF, JPG or PNG receipt.")
+        content_type = getattr(uploaded_file, "content_type", "")
+        if content_type and content_type not in {"application/pdf", "image/jpeg", "image/png"}:
+            raise serializers.ValidationError("Upload a PDF, JPG or PNG receipt.")
+        return uploaded_file
 
 
 class ContributionClaimReviewSerializer(serializers.Serializer):

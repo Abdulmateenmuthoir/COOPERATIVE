@@ -479,6 +479,12 @@ class ContributionClaim(TenantScopedModel):
         max_length=200, blank=True, default="",
         help_text="Payment reference — transfer slip, receipt or payroll code.",
     )
+    receipt = models.FileField(
+        upload_to="contribution-claims/%Y/%m/",
+        null=True,
+        blank=True,
+        help_text="Optional payment receipt or transfer evidence (PDF, JPG or PNG).",
+    )
     note = models.TextField(blank=True, default="", help_text="Optional message from the member.")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUBMITTED, db_index=True)
     reviewed_by = models.ForeignKey(

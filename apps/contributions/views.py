@@ -1,7 +1,10 @@
 """
 Contributions app views — Plans, Cycles, Entries, Ledger, and Member Balance.
 """
+import mimetypes
+
 from django.db import IntegrityError, transaction
+from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -825,10 +828,29 @@ class ContributionClaimViewSet(TenantScopedViewSetMixin, viewsets.GenericViewSet
             amount=serializer.validated_data["amount"],
             reference=serializer.validated_data.get("reference", ""),
             note=serializer.validated_data.get("note", ""),
+            receipt=serializer.validated_data.get("receipt"),
         )
         return Response(
             self.get_serializer(claim).data, status=status.HTTP_201_CREATED
         )
+
+    @action(detail=True, methods=["get"], url_path="receipt")
+    def receipt(self, request, pk=None):
+        """Stream claim evidence only to the member or tenant officers."""
+        claim = self.get_object()
+        if not claim.receipt:
+            return Response(
+                {"detail": "No receipt was uploaded with this payment claim."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        filename = claim.receipt.name.rsplit("/", 1)[-1]
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        response = FileResponse(
+            claim.receipt.open("rb"), content_type=content_type
+        )
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        return response
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
