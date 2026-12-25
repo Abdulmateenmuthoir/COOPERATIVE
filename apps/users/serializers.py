@@ -27,12 +27,13 @@ from .models import (
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     """
     Custom JWT token serializer that includes tenant_id in the token claims.
-    Cooperative accounts must pass tenant_code to specify which society they
-    are logging into. Platform accounts do not belong to a society and can
-    authenticate without a tenant code.
+    Every login must pass a valid society code. Platform accounts must also
+    explicitly select platform-admin mode; the society code validates an
+    active cooperative context without restricting their platform-wide role.
     """
 
-    tenant_code = serializers.CharField(required=False, allow_blank=True)
+    tenant_code = serializers.CharField(required=True, allow_blank=False)
+    platform_admin = serializers.BooleanField(required=False, default=False)
 
     @classmethod
     def get_token(cls, user):
@@ -49,10 +50,32 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             raise serializers.ValidationError({
                 "detail": "Set a permanent password using the one-time link in your email before signing in."
             })
-        tenant_code = (self.initial_data.get("tenant_code") or "").strip()
+        tenant_code = (attrs.get("tenant_code") or "").strip().lower()
+        platform_admin_mode = attrs.get("platform_admin", False)
+
+        if self.user.is_platform_user and not platform_admin_mode:
+            raise serializers.ValidationError({
+                "platform_admin": "Select the platform administrator option to sign in with this account."
+            })
+        if platform_admin_mode and not self.user.is_platform_user:
+            raise serializers.ValidationError({
+                "platform_admin": "This account is not a platform administrator. Leave this option unchecked and sign in with your society code."
+            })
+
+        tenant = self._resolve_active_tenant(tenant_code)
 
         if not self.user.is_platform_user:
-            tenant, membership = self._resolve_society(tenant_code)
+            membership = (
+                Membership.objects.filter(
+                    tenant=tenant, user=self.user, status=Membership.Status.ACTIVE
+                )
+                .select_related("role")
+                .first()
+            )
+            if not membership:
+                raise serializers.ValidationError({
+                    "tenant_code": "You are not an active member of this cooperative society. Check the code or ask the society administrator to add your membership."
+                })
 
             # Inject tenant_id into the tokens
             from rest_framework_simplejwt.tokens import RefreshToken
@@ -84,14 +107,9 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
         return data
 
-    def _resolve_society(self, tenant_code):
+    def _resolve_active_tenant(self, tenant_code):
         """
-        Work out which cooperative society this login belongs to, and the
-        membership that gives the user their role.
-
-        A society code is required for every cooperative account. A single
-        email can have memberships in multiple societies, so login must
-        explicitly select the intended society.
+        Validate the society code for both cooperative and platform sign-ins.
         """
         from apps.core.models import Tenant
 
@@ -111,22 +129,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 {"tenant_code": "Invalid or inactive cooperative society."}
             )
 
-        membership = (
-            Membership.objects.filter(
-                tenant=tenant, user=self.user, status=Membership.Status.ACTIVE
-            )
-            .select_related("role")
-            .first()
-        )
-
-        if not membership:
-            raise serializers.ValidationError(
-                {
-                    "tenant_code": "You are not an active member of this cooperative society. Check the code or ask the society administrator to add your membership."
-                }
-            )
-
-        return membership.tenant, membership
+        return tenant
 
 
 class CustomTokenRefreshSerializer(TokenRefreshSerializer):
