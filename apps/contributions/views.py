@@ -2,6 +2,8 @@
 Contributions app views — Plans, Cycles, Entries, Ledger, and Member Balance.
 """
 import mimetypes
+import uuid
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from django.http import FileResponse
@@ -25,6 +27,7 @@ from .models import (
     ContributionPlan,
     FinancialAdjustment,
     FinancialLedger,
+    LedgerAccount,
     PenaltyEntry,
     ShareProduct,
     Shareholding,
@@ -44,6 +47,8 @@ from .serializers import (
     ContributionPlanSerializer,
     FinancialAdjustmentSerializer,
     FinancialLedgerSerializer,
+    LedgerAccountSerializer,
+    LedgerPostingSerializer,
     MemberBalanceSerializer,
     PenaltyEntrySerializer,
     ShareProductSerializer,
@@ -593,6 +598,7 @@ class ShareholdingViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
         from rest_framework import serializers as drf_serializers
         from .models import ShareTransaction
         holding = self.get_object()
+        external_reference = str(request.data.get("reference") or "").strip()
         amount = drf_serializers.DecimalField(max_digits=12, decimal_places=2).run_validation(request.data.get("amount"))
         if amount <= 0:
             return Response({"amount": "Must be greater than zero."}, status=400)
@@ -609,10 +615,34 @@ class ShareholdingViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
             if holding.status == Shareholding.Status.PAID:
                 holding.issued_at = timezone.now()
             holding.save(update_fields=["amount_paid", "units_paid", "status", "issued_at", "updated_at"])
-            ShareTransaction.objects.create(
+            share_transaction = ShareTransaction.objects.create(
                 tenant=request.tenant, holding=holding, event=ShareTransaction.Event.PAYMENT,
                 units=holding.units_paid - old_units_paid, amount=amount, actor=request.user,
-                reference=request.data.get("reference", ""),
+                reference=external_reference,
+            )
+            account = LedgerAccount.objects.get(tenant=request.tenant, code="share-investments")
+            last_ledger = FinancialLedger.objects.filter(
+                tenant=request.tenant, member_profile=holding.member_profile
+            ).order_by("-posted_at", "-id").first()
+            last_account_entry = FinancialLedger.objects.filter(
+                tenant=request.tenant, member_profile=holding.member_profile, account=account
+            ).order_by("-posted_at", "-id").first()
+            current_balance = last_ledger.balance_after if last_ledger else Decimal("0.00")
+            account_balance = last_account_entry.account_balance_after if last_account_entry else Decimal("0.00")
+            FinancialLedger.objects.create(
+                tenant=request.tenant,
+                member_profile=holding.member_profile,
+                account=account,
+                event_type=FinancialLedger.EventType.SHARE_INVESTMENT,
+                description=f"Share investment payment — {holding.product.name}",
+                source_table="ShareTransaction",
+                source_id=str(share_transaction.id),
+                debit=Decimal("0.00"),
+                credit=amount,
+                balance_after=current_balance + amount,
+                account_received=amount,
+                account_balance_after=account_balance + amount,
+                external_reference=external_reference,
             )
         return Response(self.get_serializer(holding).data)
 
@@ -710,6 +740,48 @@ class ExitRequestViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
         return Response(self.get_serializer(obj).data)
 
 
+class LedgerAccountViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
+    queryset = LedgerAccount.objects.all()
+    serializer_class = LedgerAccountSerializer
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_permissions(self):
+        if self.action in ["list", "retrieve"]:
+            return [IsTenantMember()]
+        return [HasTenantPermission(permission_code="manage_contribution_plans")]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self._is_officer():
+            return qs
+        return qs.filter(is_active=True, member_visible=True)
+
+    def _is_officer(self):
+        return self.request.user.is_platform_user or self.request.user.memberships.filter(
+            tenant=self.request.tenant,
+            status="active",
+            role__code__in=["SOCIETY_ADMIN", "EXECUTIVE"],
+        ).exists()
+
+    def perform_create(self, serializer):
+        from django.utils.text import slugify
+
+        name = serializer.validated_data["name"]
+        base = slugify(name)[:50] or "account"
+        code = base
+        suffix = 2
+        while LedgerAccount.objects.filter(tenant=self.request.tenant, code=code).exists():
+            suffix_text = f"-{suffix}"
+            code = f"{base[:50-len(suffix_text)]}{suffix_text}"
+            suffix += 1
+        serializer.save(
+            tenant=self.request.tenant,
+            code=code,
+            category=LedgerAccount.Category.CUSTOM,
+            is_system=False,
+        )
+
+
 class FinancialLedgerViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     """
     Financial ledger — read-only view of member financial history.
@@ -718,18 +790,97 @@ class FinancialLedgerViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelVie
 
     queryset = FinancialLedger.objects.all()
     serializer_class = FinancialLedgerSerializer
-    # The ledger is the society's financial history. It is read-only, so a
-    # COMMITTEE_MEMBER — who holds `view_financials` — may read it, while a
-    # plain MEMBER, who holds no permissions, may not.
-    permission_classes = [HasTenantPermission]
-    required_permissions = ["view_financials"]
+    permission_classes = [IsTenantMember]
+
+    def _viewer_is_officer(self):
+        return self.request.user.is_platform_user or self.request.user.memberships.filter(
+            tenant=self.request.tenant,
+            status="active",
+            role__code__in=["SOCIETY_ADMIN", "EXECUTIVE", "COMMITTEE_MEMBER"],
+        ).exists()
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = super().get_queryset().select_related("account", "member_profile__user")
+        if not self._viewer_is_officer():
+            profile = self.request.user.member_profiles.filter(tenant=self.request.tenant).first()
+            if not profile:
+                return qs.none()
+            qs = qs.filter(member_profile=profile)
         member_id = self.request.query_params.get("member_profile_id")
         if member_id:
             qs = qs.filter(member_profile_id=member_id)
+        account_id = self.request.query_params.get("account_id")
+        if account_id:
+            qs = qs.filter(account_id=account_id)
+        account_code = self.request.query_params.get("account")
+        if account_code:
+            qs = qs.filter(account__code=account_code)
         return qs
+
+
+class LedgerPostingViewSet(TenantScopedViewSetMixin, viewsets.GenericViewSet):
+    queryset = FinancialLedger.objects.all()
+    serializer_class = LedgerPostingSerializer
+    permission_classes = [IsExecutiveOrAbove]
+
+    def create(self, request):
+        from apps.users.models import MemberProfile
+
+        form = self.get_serializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        values = form.validated_data
+        account = LedgerAccount.objects.filter(
+            tenant=request.tenant, id=values["account_id"], is_active=True
+        ).first()
+        if not account:
+            return Response({"account_id": "Select an active account."}, status=400)
+        if account.category in [LedgerAccount.Category.SAVINGS, LedgerAccount.Category.LOANS, LedgerAccount.Category.SHARE_INVESTMENTS]:
+            return Response(
+                {"account_id": "This account is updated through its own contribution, loan, or share workflow."},
+                status=400,
+            )
+        amount = values["amount"]
+        member_id = values["member_profile_id"]
+
+        with transaction.atomic():
+            member = MemberProfile.objects.select_for_update().filter(
+                tenant=request.tenant, id=member_id
+            ).first()
+            if not member:
+                return Response({"member_profile_id": "Member was not found in this society."}, status=404)
+
+            previous_account_entry = FinancialLedger.objects.filter(
+                tenant=request.tenant, member_profile=member, account=account
+            ).order_by("-posted_at", "-id").first()
+            account_balance = previous_account_entry.account_balance_after if previous_account_entry else Decimal("0.00")
+            previous_entry = FinancialLedger.objects.filter(
+                tenant=request.tenant, member_profile=member
+            ).order_by("-posted_at", "-id").first()
+            total_balance = previous_entry.balance_after if previous_entry else Decimal("0.00")
+
+            received = amount if values["direction"] == "received" else Decimal("0.00")
+            withdrawn = amount if values["direction"] == "withdrawn" else Decimal("0.00")
+            created = FinancialLedger.objects.create(
+                tenant=request.tenant,
+                member_profile=member,
+                account=account,
+                event_type=(
+                    FinancialLedger.EventType.ACCOUNT_RECEIPT
+                    if received else FinancialLedger.EventType.ACCOUNT_WITHDRAWAL
+                ),
+                description=values["particulars"],
+                source_table="ManualLedgerPosting",
+                source_id=str(uuid.uuid4()),
+                debit=withdrawn,
+                credit=received,
+                balance_after=total_balance + received - withdrawn,
+                account_received=received,
+                account_withdrawn=withdrawn,
+                account_balance_after=account_balance + received - withdrawn,
+                external_reference=values["external_reference"].strip(),
+            )
+
+        return Response(FinancialLedgerSerializer(created).data, status=201)
 
 
 class ContributionClaimViewSet(TenantScopedViewSetMixin, viewsets.GenericViewSet):

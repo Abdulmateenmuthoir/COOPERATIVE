@@ -209,6 +209,35 @@ class PenaltyEntry(TenantScopedModel):
         return f"Penalty: {self.member_profile.user.email} ₦{self.amount} ({self.penalty_type})"
 
 
+class LedgerAccount(TenantScopedModel):
+    """A tenant-configured member ledger category."""
+
+    class Category(models.TextChoices):
+        SAVINGS = "savings", "Savings"
+        LOANS = "loans", "Loans"
+        LAND_ACCOUNT = "land_account", "Land account"
+        SHARE_INVESTMENTS = "share_investments", "Share investments"
+        SPECIAL_DEPOSITS = "special_deposits", "Special deposits"
+        CUSTOM = "custom", "Custom account"
+
+    code = models.SlugField(max_length=50)
+    name = models.CharField(max_length=100)
+    category = models.CharField(max_length=30, choices=Category.choices)
+    is_active = models.BooleanField(default=True)
+    member_visible = models.BooleanField(default=True)
+    is_system = models.BooleanField(default=False)
+    sort_order = models.PositiveSmallIntegerField(default=100)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "code"], name="uniq_ledger_account_tenant_code"),
+        ]
+
+    def __str__(self):
+        return f"{self.tenant.code}: {self.name}"
+
+
 class FinancialLedger(TenantScopedModel):
     """
     Immutable, member-visible financial history.
@@ -228,14 +257,24 @@ class FinancialLedger(TenantScopedModel):
         LOAN_REPAYMENT = "loan_repayment", "Loan Repayment"
         ADJUSTMENT_CREDIT = "adjustment_credit", "Adjustment Credit"
         ADJUSTMENT_DEBIT = "adjustment_debit", "Adjustment Debit"
+        ACCOUNT_RECEIPT = "account_receipt", "Account Receipt"
+        ACCOUNT_WITHDRAWAL = "account_withdrawal", "Account Withdrawal"
+        SHARE_INVESTMENT = "share_investment", "Share Investment"
 
     member_profile = models.ForeignKey(
         "users.MemberProfile",
         on_delete=models.CASCADE,
         related_name="ledger_entries",
     )
+    account = models.ForeignKey(
+        LedgerAccount,
+        on_delete=models.PROTECT,
+        related_name="entries",
+    )
     event_type = models.CharField(max_length=30, choices=EventType.choices, db_index=True)
     description = models.CharField(max_length=500, blank=True, default="")
+    reference_number = models.CharField(max_length=40, blank=True, default="", db_index=True)
+    external_reference = models.CharField(max_length=200, blank=True, default="")
 
     # Link to source record
     source_table = models.CharField(max_length=100, help_text="Model name that generated this entry.")
@@ -248,12 +287,22 @@ class FinancialLedger(TenantScopedModel):
         max_digits=12, decimal_places=2,
         help_text="Member's total balance after this entry.",
     )
+    account_received = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    account_withdrawn = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    account_balance_after = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     posted_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
         ordering = ["-posted_at"]
         indexes = [
             models.Index(fields=["tenant", "member_profile", "-posted_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "reference_number"],
+                condition=~models.Q(reference_number=""),
+                name="uniq_financial_ledger_tenant_reference",
+            ),
         ]
 
     def __str__(self):
@@ -263,6 +312,10 @@ class FinancialLedger(TenantScopedModel):
         # Immutable — prevent updates
         if self.pk and FinancialLedger.objects.filter(pk=self.pk).exists():
             raise ValueError("Ledger entries are immutable. Use FinancialAdjustment for corrections.")
+        if not self.reference_number:
+            from django.utils import timezone
+            suffix = str(self.pk).replace("-", "")[:12].upper()
+            self.reference_number = f"CL-{timezone.now():%Y%m%d}-{suffix}"
         super().save(*args, **kwargs)
 
 

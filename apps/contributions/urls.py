@@ -8,6 +8,8 @@ from .views import (
     ContributionEntryViewSet,
     ContributionPlanViewSet,
     FinancialLedgerViewSet,
+    LedgerAccountViewSet,
+    LedgerPostingViewSet,
     MyContributionsViewSet,
     ShareProductViewSet,
     ShareholdingViewSet,
@@ -24,6 +26,8 @@ router.register(r"entries", ContributionEntryViewSet, basename="contribution-ent
 router.register(r"claims", ContributionClaimViewSet, basename="contribution-claim")
 router.register(r"my", MyContributionsViewSet, basename="my-contributions")
 router.register(r"ledger", FinancialLedgerViewSet, basename="financial-ledger")
+router.register(r"ledger-accounts", LedgerAccountViewSet, basename="ledger-account")
+router.register(r"ledger-postings", LedgerPostingViewSet, basename="ledger-posting")
 router.register(r"shares/products", ShareProductViewSet, basename="share-product")
 router.register(r"shares/holdings", ShareholdingViewSet, basename="shareholding")
 router.register(r"exit-requests", ExitRequestViewSet, basename="exit-request")

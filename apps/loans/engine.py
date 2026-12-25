@@ -230,13 +230,40 @@ class LoanEligibilityEngine:
             paid_percentage = (Decimal(len([e for e in window if e.status == ContributionEntry.Status.CONFIRMED and e.amount_received >= e.amount_due])) * Decimal("100") / Decimal(len(window))) if window else Decimal("0")
             passed = passed and paid_percentage >= paid_percentage_threshold
         else:
+            window = []
             paid_percentage = None
+
+        explanation = [f"Consecutive fully paid periods: {qualifying} of {required} required."]
+        if minimum_paid_periods is not None:
+            explanation.append(
+                f"Minimum paid contribution periods: {qualifying} of {minimum_paid_periods} required."
+            )
+        if paid_percentage_threshold is not None:
+            paid_percentage_text = f"{paid_percentage:.2f}".rstrip("0").rstrip(".")
+            threshold_text = f"{paid_percentage_threshold:.2f}".rstrip("0").rstrip(".")
+            if not window and paid_percentage_threshold > 0:
+                explanation.append(
+                    f"Paid contribution percentage could not be met: no periods are available to evaluate "
+                    f"(minimum {threshold_text}%)."
+                )
+            else:
+                explanation.append(
+                    f"Paid contribution percentage: {paid_percentage_text}% of {len(window)} evaluated periods "
+                    f"(minimum {threshold_text}%)."
+                )
 
         return RuleResult(
             "contribution_history",
             passed,
-            f"{'✓' if passed else '✗'} Consecutive fully paid contribution periods: {qualifying} (required: {required})",
-            {"confirmed_months": qualifying, "required_months": required, "paid_percentage": str(paid_percentage) if paid_percentage is not None else None},
+            f"{'✓' if passed else '✗'} {' '.join(explanation)}",
+            {
+                "confirmed_months": qualifying,
+                "required_months": required,
+                "minimum_paid_periods": minimum_paid_periods,
+                "minimum_paid_percentage": str(paid_percentage_threshold) if paid_percentage_threshold is not None else None,
+                "paid_percentage": str(paid_percentage) if paid_percentage is not None else None,
+                "percentage_window_periods": len(window),
+            },
         )
 
     def _check_outstanding_loans(self) -> RuleResult:
@@ -564,19 +591,29 @@ def _create_loan_from_application(application):
         )
 
     # Record in financial ledger
-    from apps.contributions.models import FinancialLedger
+    from apps.contributions.models import FinancialLedger, LedgerAccount
     from apps.contributions.services import get_member_balance
 
     balance = get_member_balance(application.member_profile)
+    account = LedgerAccount.objects.get(tenant=application.tenant, code="loans")
+    previous_account_entry = FinancialLedger.objects.filter(
+        tenant=application.tenant,
+        member_profile=application.member_profile,
+        account=account,
+    ).order_by("-posted_at", "-id").first()
+    account_balance = previous_account_entry.account_balance_after if previous_account_entry else Decimal("0.00")
     FinancialLedger.objects.create(
         tenant=application.tenant,
         member_profile=application.member_profile,
+        account=account,
         event_type=FinancialLedger.EventType.LOAN_DISBURSEMENT,
         description=f"Loan disbursement: {product.name} ₦{principal:,.2f}",
         source_table="Loan",
         source_id=str(loan.id),
         debit=principal,
         balance_after=balance - principal,
+        account_received=principal,
+        account_balance_after=account_balance + principal,
     )
 
     return loan

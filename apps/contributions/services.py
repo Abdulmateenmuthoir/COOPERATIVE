@@ -90,7 +90,7 @@ def confirm_contribution(entry, amount_received, confirmed_by, source_reference=
 
     This is called when the bursary confirms that a deduction was processed.
     """
-    from apps.contributions.models import FinancialLedger
+    from apps.contributions.models import FinancialLedger, LedgerAccount
 
     entry.amount_received = amount_received
     entry.source_reference = source_reference
@@ -115,6 +115,12 @@ def confirm_contribution(entry, amount_received, confirmed_by, source_reference=
 
         current_balance = last_ledger.balance_after if last_ledger else Decimal("0.00")
 
+        account = LedgerAccount.objects.get(tenant=entry.tenant, code="savings")
+        last_account_entry = FinancialLedger.objects.filter(
+            tenant=entry.tenant, member_profile=entry.member_profile, account=account
+        ).order_by("-posted_at", "-id").first()
+        account_balance = last_account_entry.account_balance_after if last_account_entry else Decimal("0.00")
+
         event_type = FinancialLedger.EventType.CONTRIBUTION_CREDIT
         if entry.entry_type == entry.EntryType.EXTRA:
             event_type = FinancialLedger.EventType.EXTRA_CONTRIBUTION
@@ -122,12 +128,16 @@ def confirm_contribution(entry, amount_received, confirmed_by, source_reference=
         FinancialLedger.objects.create(
             tenant=entry.tenant,
             member_profile=entry.member_profile,
+            account=account,
             event_type=event_type,
             description=f"Contribution for {entry.cycle.period_display}",
             source_table="ContributionEntry",
             source_id=str(entry.id),
+            external_reference=source_reference,
             credit=amount_received,
             balance_after=current_balance + amount_received,
+            account_received=amount_received,
+            account_balance_after=account_balance + amount_received,
         )
 
     # Payment claims still waiting on this entry are moot — the payment was
@@ -206,7 +216,7 @@ def apply_penalty(member_profile, cycle, penalty_type, amount, reason):
     """
     Apply a penalty to a member and record it in the ledger.
     """
-    from apps.contributions.models import FinancialLedger, PenaltyEntry
+    from apps.contributions.models import FinancialLedger, LedgerAccount, PenaltyEntry
 
     penalty = PenaltyEntry.objects.create(
         tenant=member_profile.tenant,
@@ -225,15 +235,24 @@ def apply_penalty(member_profile, cycle, penalty_type, amount, reason):
 
     current_balance = last_ledger.balance_after if last_ledger else Decimal("0.00")
 
+    account = LedgerAccount.objects.get(tenant=member_profile.tenant, code="savings")
+    last_account_entry = FinancialLedger.objects.filter(
+        tenant=member_profile.tenant, member_profile=member_profile, account=account
+    ).order_by("-posted_at", "-id").first()
+    account_balance = last_account_entry.account_balance_after if last_account_entry else Decimal("0.00")
+
     FinancialLedger.objects.create(
         tenant=member_profile.tenant,
         member_profile=member_profile,
+        account=account,
         event_type=FinancialLedger.EventType.PENALTY_DEBIT,
         description=f"Penalty: {reason}",
         source_table="PenaltyEntry",
         source_id=str(penalty.id),
         debit=amount,
         balance_after=current_balance - amount,
+        account_withdrawn=amount,
+        account_balance_after=account_balance - amount,
     )
 
     return penalty
@@ -534,7 +553,7 @@ def review_claim(claim, reviewer, approve, review_note=""):
             entry=claim.entry,
             amount_received=claim.amount,
             confirmed_by=reviewer,
-            source_reference=claim.reference or f"claim:{claim.id}",
+            source_reference=claim.reference or "",
         )
 
     _notify_claim_reviewed(claim)

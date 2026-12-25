@@ -12,6 +12,7 @@ from .models import (
     ContributionPlan,
     FinancialAdjustment,
     FinancialLedger,
+    LedgerAccount,
     PenaltyEntry,
     ShareProduct,
     Shareholding,
@@ -178,14 +179,56 @@ class PenaltyEntrySerializer(serializers.ModelSerializer):
 
 
 class FinancialLedgerSerializer(serializers.ModelSerializer):
+    member_name = serializers.CharField(source="member_profile.user.full_name", read_only=True)
+    account_name = serializers.CharField(source="account.name", read_only=True)
+    account_code = serializers.CharField(source="account.code", read_only=True)
+
     class Meta:
         model = FinancialLedger
         fields = [
-            "id", "member_profile", "event_type", "description",
+            "id", "member_profile", "member_name", "account", "account_name", "account_code",
+            "event_type", "description", "reference_number", "external_reference",
             "source_table", "source_id", "debit", "credit",
-            "balance_after", "posted_at",
+            "balance_after", "account_received", "account_withdrawn",
+            "account_balance_after", "posted_at",
         ]
         read_only_fields = fields  # Fully read-only
+
+
+class LedgerAccountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LedgerAccount
+        fields = ["id", "code", "name", "category", "is_active", "member_visible", "is_system", "sort_order"]
+        read_only_fields = ["id", "code", "category", "is_system"]
+
+    def validate_name(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Enter an account name.")
+        return value.strip()
+
+    def validate_is_active(self, value):
+        account = self.instance
+        if account and account.is_system and account.category in {
+            LedgerAccount.Category.SAVINGS,
+            LedgerAccount.Category.LOANS,
+            LedgerAccount.Category.SHARE_INVESTMENTS,
+        } and not value:
+            raise serializers.ValidationError("Savings, loans, and share investments are required accounts and cannot be disabled.")
+        return value
+
+
+class LedgerPostingSerializer(serializers.Serializer):
+    account_id = serializers.UUIDField()
+    member_profile_id = serializers.UUIDField()
+    direction = serializers.ChoiceField(choices=["received", "withdrawn"])
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    particulars = serializers.CharField(max_length=500, trim_whitespace=True)
+    external_reference = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+
+    def validate_particulars(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Enter the transaction particulars.")
+        return value.strip()
 
 
 class FinancialAdjustmentSerializer(serializers.ModelSerializer):
