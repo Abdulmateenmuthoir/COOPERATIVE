@@ -353,7 +353,10 @@ class LoanApplicationViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         """Create loan application with guarantors."""
         from apps.users.models import MemberProfile
-        from apps.notifications.services import notify_guarantor_request
+        from apps.notifications.services import (
+            notify_guarantor_request,
+            notify_guarantors_loan_not_approved,
+        )
 
         profile = MemberProfile.objects.filter(
             tenant=self.request.tenant, user=self.request.user
@@ -429,6 +432,8 @@ class LoanApplicationViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
                 application.status = LoanApplication.Status.REJECTED
                 application.rejection_reason = result.message
             application.save()
+            if application.status == LoanApplication.Status.REJECTED:
+                notify_guarantors_loan_not_approved(application)
 
         create_audit_log(
             request=self.request,

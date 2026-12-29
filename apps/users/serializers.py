@@ -262,6 +262,54 @@ class MemberDetailSerializer(serializers.ModelSerializer):
         return obj.status
 
 
+class MemberUpdateSerializer(serializers.Serializer):
+    """Admin update for a member's shared identity and tenant profile."""
+
+    first_name = serializers.CharField(max_length=100, required=False)
+    last_name = serializers.CharField(max_length=100, required=False)
+    email = serializers.EmailField(required=False)
+    phone = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        error_messages={
+            "max_length": "Phone number is too long — use international format like +234 801 234 5678."
+        },
+    )
+    profile = MemberProfileSerializer(required=False)
+
+    def validate_email(self, value):
+        membership = self.instance
+        if UserAccount.objects.filter(email__iexact=value).exclude(pk=membership.user_id).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return UserAccount.objects.normalize_email(value)
+
+    def update(self, instance, validated_data):
+        from django.db import transaction
+
+        profile_data = validated_data.pop("profile", None)
+        user_data = validated_data
+        with transaction.atomic():
+            for field, value in user_data.items():
+                setattr(instance.user, field, value)
+            if user_data:
+                instance.user.save(update_fields=[*user_data.keys()])
+
+            if profile_data is not None:
+                profile, _ = MemberProfile.objects.get_or_create(
+                    tenant=instance.tenant,
+                    user=instance.user,
+                )
+                for field, value in profile_data.items():
+                    setattr(profile, field, value)
+                if profile_data:
+                    profile.save(update_fields=[*profile_data.keys(), "updated_at"])
+        return instance
+
+    def to_representation(self, instance):
+        return MemberDetailSerializer(instance, context=self.context).data
+
+
 class MemberDirectorySerializer(serializers.ModelSerializer):
     """
     The society's member directory, without the institutional profile.

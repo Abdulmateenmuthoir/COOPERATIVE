@@ -451,7 +451,10 @@ class LoanApprovalEngine:
         and is within the auto-approval threshold.
         """
         from apps.loans.models import Loan
-        from apps.notifications.services import notify_loan_decision
+        from apps.notifications.services import (
+            notify_guarantors_loan_approved,
+            notify_loan_decision,
+        )
 
         application.status = application.Status.APPROVED
         application.save(update_fields=["status", "updated_at"])
@@ -463,6 +466,7 @@ class LoanApprovalEngine:
         application.save(update_fields=["status", "updated_at"])
 
         notify_loan_decision(application, "approved")
+        notify_guarantors_loan_approved(application)
 
         logger.info(f"Loan auto-approved: {application}, loan_id={loan.id}")
         return loan
@@ -485,7 +489,10 @@ class LoanApprovalEngine:
         Manually approve a loan application after executive review.
         """
         from apps.loans.models import LoanApprovalStep
-        from apps.notifications.services import notify_loan_decision
+        from apps.notifications.services import (
+            notify_guarantors_loan_approved,
+            notify_loan_decision,
+        )
 
         LoanApprovalStep.objects.create(
             tenant=application.tenant,
@@ -505,6 +512,7 @@ class LoanApprovalEngine:
         application.save(update_fields=["status", "updated_at"])
 
         notify_loan_decision(application, "approved")
+        notify_guarantors_loan_approved(application)
 
         logger.info(f"Loan manually approved: {application}, loan_id={loan.id}")
         return loan
@@ -514,7 +522,10 @@ class LoanApprovalEngine:
     def reject(application, actor_user, reason, comments=""):
         """Reject a loan application."""
         from apps.loans.models import LoanApprovalStep
-        from apps.notifications.services import notify_loan_decision
+        from apps.notifications.services import (
+            notify_guarantors_loan_not_approved,
+            notify_loan_decision,
+        )
 
         LoanApprovalStep.objects.create(
             tenant=application.tenant,
@@ -530,6 +541,7 @@ class LoanApprovalEngine:
         application.save(update_fields=["status", "rejection_reason", "updated_at"])
 
         notify_loan_decision(application, "rejected", reason)
+        notify_guarantors_loan_not_approved(application)
 
         logger.info(f"Loan rejected: {application}, reason={reason}")
         return application

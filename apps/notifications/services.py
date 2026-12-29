@@ -140,7 +140,12 @@ def notify_member_invitation(user, tenant, temporary_password, continuation_url)
 
 
 def notify_guarantor_request(application, guarantor):
-    """Called when a member is named as a guarantor on a loan application."""
+    """Notify a named guarantor in-app while the application is being reviewed.
+
+    Email is intentionally deferred until a loan is approved. That prevents a
+    guarantor receiving an actionable email for an application that is later
+    rejected during eligibility checks.
+    """
     applicant = application.member_profile.user.full_name
 
     send_notification(
@@ -156,7 +161,84 @@ def notify_guarantor_request(application, guarantor):
             "application_id": str(application.id),
         },
         tenant=application.tenant,
+        channels=[Notification.Channel.IN_APP],
     )
+
+
+def notify_guarantors_loan_approved(application):
+    """Email guarantors after approval with a direct link to the loan screen."""
+    from django.conf import settings
+    from django.utils.html import escape
+
+    applicant = application.member_profile.user.full_name
+    url = f"{settings.FRONTEND_URL}/member/loans?tab=guarantees"
+    amount = f"₦{application.amount_requested:,.2f}"
+    for guarantor in application.guarantors.select_related(
+        "guarantor_member__user"
+    ).all():
+        user = guarantor.guarantor_member.user
+        subject = f"Loan application approved — {application.loan_product.name}"
+        text = (
+            f"Hello {user.full_name},\n\n"
+            f"The loan application you were asked to guarantee has been approved.\n\n"
+            f"Applicant: {applicant}\n"
+            f"Cooperative: {application.tenant.name}\n"
+            f"Loan product: {application.loan_product.name}\n"
+            f"Approved amount: {amount}\n"
+            f"Repayment term: {application.term_months} months\n"
+            f"Your response: {guarantor.get_status_display()}\n\n"
+            "Sign in to CoopLedger to review the application and your guarantee status. "
+            "If you have not yet confirmed your guarantee, please complete that step.\n\n"
+            f"Open the application: {url}\n\n"
+            "If you have already confirmed, no further action is needed.\n"
+        )
+        safe_url = escape(url)
+        safe_name = escape(user.full_name)
+        safe_applicant = escape(applicant)
+        safe_tenant = escape(application.tenant.name)
+        safe_product = escape(application.loan_product.name)
+        safe_status = escape(guarantor.get_status_display())
+        html = (
+            "<html><body>"
+            f"<p>Hello {safe_name},</p>"
+            "<p>The loan application you were asked to guarantee has been approved.</p>"
+            "<ul>"
+            f"<li><strong>Applicant:</strong> {safe_applicant}</li>"
+            f"<li><strong>Cooperative:</strong> {safe_tenant}</li>"
+            f"<li><strong>Loan product:</strong> {safe_product}</li>"
+            f"<li><strong>Approved amount:</strong> {amount}</li>"
+            f"<li><strong>Repayment term:</strong> {application.term_months} months</li>"
+            f"<li><strong>Your response:</strong> {safe_status}</li>"
+            "</ul>"
+            "<p>Sign in to CoopLedger to review the application and your guarantee status. "
+            "If you have not yet confirmed your guarantee, please complete that step.</p>"
+            f'<p><a href="{safe_url}">View loan application</a></p>'
+            "<p>If you have already confirmed, no further action is needed.</p>"
+            "</body></html>"
+        )
+        queue_email(user.email, subject, text, html)
+
+
+def notify_guarantors_loan_not_approved(application):
+    """Close pending in-app guarantee requests without emailing guarantors."""
+    for guarantor in application.guarantors.select_related(
+        "guarantor_member__user"
+    ).all():
+        send_notification(
+            user=guarantor.guarantor_member.user,
+            title="Guarantee request closed",
+            message=(
+                f"The loan application from {application.member_profile.user.full_name} "
+                "was not approved. Your guarantee request is closed; no action is needed."
+            ),
+            notification_type=Notification.NotificationType.INFO,
+            context_data={
+                "kind": "guarantor_request_closed",
+                "application_id": str(application.id),
+            },
+            tenant=application.tenant,
+            channels=[Notification.Channel.IN_APP],
+        )
 
 
 def notify_guarantor_response(application, guarantor):

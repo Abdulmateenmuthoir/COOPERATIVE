@@ -143,6 +143,7 @@ Society admin member screens use:
 | --- | --- |
 | `GET /api/v1/members/` | Directory/full roster, with `?search=`, `?status=`, `?role__code=`, ordering and pagination. |
 | `POST /api/v1/members/` | Admin-initiated member creation. |
+| `PATCH /api/v1/members/{membership_id}/` | Society-admin correction of account name, email, phone, and the current society's profile in one atomic update. Email is a global account identity shared across societies. |
 | `GET /api/v1/members/pending/` | Pending membership queue. |
 | `PATCH /api/v1/members/{membership_id}/status/` | Approve, suspend, or remove membership; body contains `status` and optional `reason`. |
 | `PUT /api/v1/members/{membership_id}/role/` | Change role; body `{ "role_code": "EXECUTIVE" }` (must be a tenant role). |

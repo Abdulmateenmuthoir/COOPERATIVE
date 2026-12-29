@@ -52,6 +52,7 @@ from .serializers import (
     MemberDirectorySerializer,
     MemberProfileSerializer,
     MemberRoleUpdateSerializer,
+    MemberUpdateSerializer,
     MembershipStatusUpdateSerializer,
     PasswordChangeSerializer,
     PermissionSerializer,
@@ -383,6 +384,8 @@ class MemberViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action == "create":
             return MemberCreateSerializer
+        if self.action in ["update", "partial_update"]:
+            return MemberUpdateSerializer
         if self.action == "guarantor_candidates":
             return GuarantorCandidateSerializer
         if self.action in ["list", "retrieve"]:
@@ -392,6 +395,27 @@ class MemberViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
                 return MemberDetailSerializer
             return MemberDirectorySerializer
         return MemberDetailSerializer
+
+    def partial_update(self, request, *args, **kwargs):
+        membership = self.get_object()
+        serializer = self.get_serializer(membership, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        changed_fields = sorted(serializer.validated_data.keys())
+        profile_data = serializer.validated_data.get("profile")
+        if profile_data:
+            changed_fields.extend(f"profile.{field}" for field in sorted(profile_data.keys()))
+
+        serializer.save()
+        create_audit_log(
+            request=request,
+            action_code="member_details_updated",
+            action_category="update",
+            description=f"Updated member details ({', '.join(changed_fields) or 'no fields changed'}).",
+            entity_type="Membership",
+            entity_id=str(membership.id),
+            after_state={"updated_fields": changed_fields},
+        )
+        return Response(MemberDetailSerializer(membership, context={"request": request}).data)
 
     def _viewer_manages_members(self):
         """

@@ -312,6 +312,13 @@ class LoanApprovalSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default="")
     comments = serializers.CharField(required=False, allow_blank=True, default="")
 
+    def validate(self, attrs):
+        if attrs.get("decision") == "reject" and len(attrs.get("reason", "").strip()) < 10:
+            raise serializers.ValidationError({
+                "reason": "Please give the member a clear reason (at least 10 characters)."
+            })
+        return attrs
+
 
 class EligibilityCheckSerializer(serializers.Serializer):
     """Serializer for eligibility check request."""
