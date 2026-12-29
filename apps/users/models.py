@@ -256,6 +256,11 @@ class MemberProfile(TenantScopedModel):
     joined_at = models.DateField(
         null=True, blank=True, help_text="Date the member officially joined the cooperative."
     )
+    contribution_start_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="First contribution period the member is expected to participate in.",
+    )
 
     class Meta:
         unique_together = [("tenant", "user")]

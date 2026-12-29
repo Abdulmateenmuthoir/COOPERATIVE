@@ -21,6 +21,7 @@ class TenantSettingsSerializer(serializers.ModelSerializer):
             "timezone",
             "locale",
             "financial_year_start_month",
+            "new_member_contribution_start",
             "notification_policy",
         ]
 

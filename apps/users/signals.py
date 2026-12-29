@@ -33,9 +33,15 @@ def on_membership_created(sender, instance, created, **kwargs):
 @receiver(post_save, sender=Membership)
 def on_membership_approved(sender, instance, created, update_fields, **kwargs):
     """Notify member when their membership is approved."""
-    if not created and instance.status == Membership.Status.ACTIVE:
+    status_changed = update_fields is None or "status" in update_fields
+    if not created and status_changed and instance.status == Membership.Status.ACTIVE:
         try:
             from apps.notifications.services import notify_membership_approved
             notify_membership_approved(instance)
         except ImportError:
             pass
+
+        profile = instance.user.member_profiles.filter(tenant=instance.tenant).first()
+        if profile:
+            from apps.contributions.services import ensure_member_current_cycle_entry
+            ensure_member_current_cycle_entry(profile)

@@ -221,10 +221,11 @@ class MemberProfileSerializer(serializers.ModelSerializer):
             "bank_name",
             "bank_account_no",
             "joined_at",
+            "contribution_start_date",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "contribution_start_date", "created_at", "updated_at"]
 
 
 class MemberDetailSerializer(serializers.ModelSerializer):
@@ -343,6 +344,11 @@ class MemberCreateSerializer(serializers.Serializer):
     department = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
     faculty = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
     designation = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    contribution_start_mode = serializers.ChoiceField(
+        choices=[("society_default", "Use society default"), ("joining_month", "Month the member joins"), ("next_month", "Month after the member joins")],
+        required=False,
+        default="society_default",
+    )
 
     def validate_email(self, value):
         # Check if user already has membership in this tenant

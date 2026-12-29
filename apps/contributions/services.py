@@ -10,6 +10,112 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
+def _create_regular_cycle_entry(cycle, profile, default_plan):
+    """Create one regular entry when this member is in scope for the cycle."""
+    from datetime import date
+    from apps.contributions.models import ContributionEntry, MemberContributionAgreement
+
+    period_date = date(cycle.cycle_year, cycle.cycle_month, 1)
+    if profile.contribution_start_date and period_date < profile.contribution_start_date:
+        return False
+
+    if ContributionEntry.objects.filter(
+        tenant=cycle.tenant,
+        cycle=cycle,
+        member_profile=profile,
+        entry_type=ContributionEntry.EntryType.REGULAR,
+    ).exists():
+        return False
+
+    agreement = MemberContributionAgreement.objects.filter(
+        tenant=cycle.tenant,
+        member_profile=profile,
+        plan=default_plan,
+        effective_from__lte=period_date,
+    ).filter(
+        models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=period_date)
+    ).order_by("-effective_from").first()
+
+    ContributionEntry.objects.create(
+        tenant=cycle.tenant,
+        cycle=cycle,
+        member_profile=profile,
+        entry_type=ContributionEntry.EntryType.REGULAR,
+        amount_due=agreement.amount if agreement else default_plan.amount_fixed,
+        contribution_agreement=agreement,
+        policy_version=agreement.policy_version if agreement else default_plan.policy_version,
+        rule_snapshot={
+            "minimum_amount": str(default_plan.minimum_amount) if default_plan.minimum_amount is not None else None,
+            "qualifying_membership_months": default_plan.qualifying_membership_months,
+            "qualifying_periods": default_plan.qualifying_periods,
+            "minimum_paid_periods": default_plan.minimum_paid_periods,
+            "minimum_paid_percentage": str(default_plan.minimum_paid_percentage) if default_plan.minimum_paid_percentage is not None else None,
+            "grace_period_days": default_plan.grace_period_days,
+            "withdrawal_policy": default_plan.withdrawal_policy,
+        },
+        status=ContributionEntry.Status.PENDING,
+    )
+    return True
+
+
+@transaction.atomic
+def ensure_member_current_cycle_entry(profile):
+    """Add a newly active member to the current cycle if it is still open."""
+    from django.utils import timezone
+    from apps.contributions.models import ContributionCycle, ContributionPlan
+    from apps.users.models import Membership, MemberProfile
+
+    if profile.employment_status != MemberProfile.EmploymentStatus.ACTIVE:
+        return False
+    if not Membership.objects.filter(
+        tenant=profile.tenant, user=profile.user, status=Membership.Status.ACTIVE
+    ).exists():
+        return False
+
+    today = timezone.localdate()
+    current_cycle = ContributionCycle.objects.filter(
+        tenant=profile.tenant,
+        cycle_year=today.year,
+        cycle_month=today.month,
+    ).first()
+
+    if not profile.contribution_start_date:
+        from datetime import date
+        from apps.core.models import TenantSettings
+
+        tenant_settings, _ = TenantSettings.objects.get_or_create(tenant=profile.tenant)
+        start_year, start_month = today.year, today.month
+        start_next_month = (
+            tenant_settings.new_member_contribution_start == "next_month"
+            or (
+                current_cycle
+                and current_cycle.status != ContributionCycle.Status.OPEN
+            )
+        )
+        if start_next_month:
+            start_month += 1
+            if start_month == 13:
+                start_month, start_year = 1, start_year + 1
+        profile.contribution_start_date = date(start_year, start_month, 1)
+        profile.save(update_fields=["contribution_start_date", "updated_at"])
+
+    if not current_cycle or current_cycle.status != ContributionCycle.Status.OPEN:
+        return False
+    cycle = current_cycle
+
+    default_plan = ContributionPlan.objects.filter(
+        tenant=profile.tenant,
+        is_default=True,
+        effective_to__isnull=True,
+        effective_from__lte=today,
+    ).first()
+    if not default_plan:
+        logger.warning("No active default contribution plan for tenant %s", profile.tenant.code)
+        return False
+
+    return _create_regular_cycle_entry(cycle, profile, default_plan)
+
+
 def generate_cycle_entries(cycle):
     """
     Generate ContributionEntry records for all active members in the cycle's tenant.
@@ -18,7 +124,7 @@ def generate_cycle_entries(cycle):
     Each active member gets a PENDING entry with amount_due set from their
     contribution plan (or the tenant's default plan).
     """
-    from apps.contributions.models import ContributionEntry, ContributionPlan
+    from apps.contributions.models import ContributionPlan
     from apps.users.models import MemberProfile, Membership
 
     tenant = cycle.tenant
@@ -45,38 +151,7 @@ def generate_cycle_entries(cycle):
 
     entries_created = 0
     for profile in active_member_profiles:
-        # Check if entry already exists for this member+cycle
-        existing = ContributionEntry.objects.filter(
-            tenant=tenant, cycle=cycle, member_profile=profile, entry_type=ContributionEntry.EntryType.REGULAR
-        ).exists()
-
-        if not existing:
-            from apps.contributions.models import MemberContributionAgreement
-            from datetime import date
-            period_date = date(cycle.cycle_year, cycle.cycle_month, 1)
-            agreement = MemberContributionAgreement.objects.filter(
-                tenant=tenant, member_profile=profile, plan=default_plan,
-                effective_from__lte=period_date,
-            ).filter(models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=period_date)).order_by("-effective_from").first()
-            ContributionEntry.objects.create(
-                tenant=tenant,
-                cycle=cycle,
-                member_profile=profile,
-                entry_type=ContributionEntry.EntryType.REGULAR,
-                amount_due=agreement.amount if agreement else default_plan.amount_fixed,
-                contribution_agreement=agreement,
-                policy_version=agreement.policy_version if agreement else default_plan.policy_version,
-                rule_snapshot={
-                    "minimum_amount": str(default_plan.minimum_amount) if default_plan.minimum_amount is not None else None,
-                    "qualifying_membership_months": default_plan.qualifying_membership_months,
-                    "qualifying_periods": default_plan.qualifying_periods,
-                    "minimum_paid_periods": default_plan.minimum_paid_periods,
-                    "minimum_paid_percentage": str(default_plan.minimum_paid_percentage) if default_plan.minimum_paid_percentage is not None else None,
-                    "grace_period_days": default_plan.grace_period_days,
-                    "withdrawal_policy": default_plan.withdrawal_policy,
-                },
-                status=ContributionEntry.Status.PENDING,
-            )
+        if _create_regular_cycle_entry(cycle, profile, default_plan):
             entries_created += 1
 
     logger.info(f"Generated {entries_created} contribution entries for {tenant.code} {cycle.period_display}")

@@ -93,6 +93,12 @@ class TenantSettings(TimestampedModel):
     financial_year_start_month = models.PositiveSmallIntegerField(
         default=1, help_text="Month number (1-12) when the financial year starts."
     )
+    new_member_contribution_start = models.CharField(
+        max_length=20,
+        choices=[("joining_month", "Month the member joins"), ("next_month", "Month after the member joins")],
+        default="joining_month",
+        help_text="Default first contribution period for newly admitted members.",
+    )
     notification_policy = models.JSONField(
         default=dict,
         blank=True,

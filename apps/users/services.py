@@ -25,6 +25,7 @@ MAX_IMPORT_ROWS = 500
 IMPORT_FIELDS = [
     "email", "first_name", "last_name", "phone", "role_code",
     "employee_no", "payroll_no", "department", "faculty", "designation",
+    "contribution_start_mode",
 ]
 PROFILE_FIELDS = ["employee_no", "payroll_no", "department", "faculty", "designation"]
 
@@ -107,12 +108,51 @@ def invite_member(tenant, data, request, approved_by):
         approved_at=timezone.now(),
     )
 
-    MemberProfile.objects.create(
+    from datetime import date
+    from apps.core.models import TenantSettings
+
+    joined_at = timezone.localdate()
+    start_mode = data.get("contribution_start_mode") or "society_default"
+    if start_mode == "society_default":
+        settings_obj, _ = TenantSettings.objects.get_or_create(tenant=tenant)
+        start_mode = settings_obj.new_member_contribution_start
+
+    start_month = joined_at.month + (1 if start_mode == "next_month" else 0)
+    start_year = joined_at.year
+    if start_month == 13:
+        start_month = 1
+        start_year += 1
+
+    # Once a cycle has entered processing or is closed, it is too late to add
+    # a new member safely. Start them with the next cycle instead of silently
+    # creating an unreviewable arrears entry.
+    from apps.contributions.models import ContributionCycle
+    current_cycle = ContributionCycle.objects.filter(
+        tenant=tenant, cycle_year=joined_at.year, cycle_month=joined_at.month
+    ).first()
+    if (
+        start_mode == "joining_month"
+        and current_cycle
+        and current_cycle.status != ContributionCycle.Status.OPEN
+    ):
+        start_month += 1
+        if start_month == 13:
+            start_month = 1
+            start_year += 1
+
+    contribution_start_date = date(start_year, start_month, 1)
+    profile = MemberProfile.objects.create(
         tenant=tenant,
         user=user,
-        joined_at=timezone.now().date(),
+        joined_at=joined_at,
+        contribution_start_date=contribution_start_date,
         **{f: data.get(f, "") for f in PROFILE_FIELDS},
     )
+
+    # A member admitted after an open cycle was generated still needs an entry
+    # in that cycle when their selected start period is the current month.
+    from apps.contributions.services import ensure_member_current_cycle_entry
+    ensure_member_current_cycle_entry(profile)
 
     if temp_password:
         _send_invite_email(user, tenant, temp_password, request)
