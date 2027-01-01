@@ -234,6 +234,9 @@ class MemberProfile(TenantScopedModel):
         TERMINATED = "terminated", "Terminated"
 
     user = models.ForeignKey(UserAccount, on_delete=models.CASCADE, related_name="member_profiles")
+    member_no = models.CharField(
+        max_length=50, blank=True, default="", help_text="Member number assigned by the cooperative."
+    )
     employee_no = models.CharField(
         max_length=50, blank=True, default="", help_text="Employee number at the institution."
     )

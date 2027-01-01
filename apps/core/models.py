@@ -27,12 +27,29 @@ class Tenant(TimestampedModel):
         IMPORTING = "importing", "Importing Members"
         ACTIVE = "active", "Operational"
 
+    class CooperativeType(models.TextChoices):
+        ACADEMIC = "academic", "Academic / institutional"
+        WORKPLACE = "workplace", "Workplace / staff"
+        COMMUNITY = "community", "Community"
+        SAVINGS_CREDIT = "savings_credit", "Savings and credit"
+        HOUSING = "housing", "Housing"
+        AGRICULTURAL = "agricultural", "Agricultural"
+        MULTIPURPOSE = "multipurpose", "Multipurpose"
+        OTHER = "other", "Other"
+
     code = models.SlugField(
         max_length=50,
         unique=True,
         help_text="Unique slug identifier for the tenant (e.g., 'acada', 'futa-coop'). Used in URLs and headers.",
     )
     name = models.CharField(max_length=255, help_text="Full display name of the cooperative society.")
+    cooperative_type = models.CharField(
+        max_length=24,
+        choices=CooperativeType.choices,
+        default=CooperativeType.OTHER,
+        db_index=True,
+        help_text="The kind of cooperative. This guides the labels used for member details.",
+    )
     description = models.TextField(blank=True, default="")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE, db_index=True)
     onboarding_state = models.CharField(

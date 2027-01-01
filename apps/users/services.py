@@ -24,10 +24,10 @@ MAX_IMPORT_ROWS = 500
 # `last_name` are required; everything else is optional.
 IMPORT_FIELDS = [
     "email", "first_name", "last_name", "phone", "role_code",
-    "employee_no", "payroll_no", "department", "faculty", "designation",
+    "member_no", "employee_no", "payroll_no", "department", "faculty", "designation",
     "contribution_start_mode",
 ]
-PROFILE_FIELDS = ["employee_no", "payroll_no", "department", "faculty", "designation"]
+PROFILE_FIELDS = ["member_no", "employee_no", "payroll_no", "department", "faculty", "designation"]
 
 
 def _send_invite_email(user, tenant, temp_password, request):

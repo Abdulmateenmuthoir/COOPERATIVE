@@ -79,6 +79,7 @@ class Command(BaseCommand):
                 "onboarding_state": Tenant.OnboardingState.ACTIVE,
                 "primary_contact_email": f"admin@{code}.demo",
                 "institution_name": "University of Ibadan",
+                "cooperative_type": Tenant.CooperativeType.ACADEMIC,
                 "address": "Staff Secretariat, University of Ibadan, Oyo State",
             },
         )

@@ -64,6 +64,8 @@ class MemberSearchFilter(SearchFilter):
                 user=OuterRef("user"),
                 tenant=tenant,
             ).filter(
-                Q(employee_no__icontains=term) | Q(payroll_no__icontains=term)
+                Q(member_no__icontains=term)
+                | Q(employee_no__icontains=term)
+                | Q(payroll_no__icontains=term)
             )
         )

@@ -94,6 +94,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 "id": str(tenant.id),
                 "code": tenant.code,
                 "name": tenant.name,
+                "cooperative_type": tenant.cooperative_type,
             }
             data["role"] = membership.role.code
 
@@ -209,6 +210,7 @@ class MemberProfileSerializer(serializers.ModelSerializer):
         model = MemberProfile
         fields = [
             "id",
+            "member_no",
             "employee_no",
             "payroll_no",
             "department",
@@ -387,6 +389,7 @@ class MemberCreateSerializer(serializers.Serializer):
         },
     )
     role_code = serializers.CharField(max_length=50, required=False, allow_blank=True, default="MEMBER")
+    member_no = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
     employee_no = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
     payroll_no = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
     department = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")

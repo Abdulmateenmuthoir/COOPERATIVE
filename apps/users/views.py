@@ -322,6 +322,7 @@ class CurrentUserView(generics.RetrieveAPIView):
                 "tenant_id": str(m.tenant.id),
                 "tenant_code": m.tenant.code,
                 "tenant_name": m.tenant.name,
+                "cooperative_type": m.tenant.cooperative_type,
                 "role": m.role.code,
                 "role_name": m.role.name,
             }
